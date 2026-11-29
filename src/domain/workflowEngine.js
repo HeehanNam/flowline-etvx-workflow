@@ -1,16 +1,19 @@
 import { createId } from "../utils/id.js";
+import { initializeGovernance, usesAiNative, validateExecutionContract, guardGovernedInteraction, completeGovernedTask, prepareGovernedReset, reconcileGovernance, auditGovernedMutation } from "./aiNativeEngine.js";
 const now = () => new Date().toISOString();
 const event = (type, message) => ({ id: createId("event"), at: now(), type, message });
 
 export function startInstance(workflow, name) {
+  workflow.tasks.forEach(task => { const errors = validateExecutionContract(task); if (errors.length) throw new Error(errors.join("\n")); });
   const createdAt = now();
-  return {
+  const instance = {
     id: createId("run"), workflowId: workflow.id, workflowVersion: workflow.version,
     name: name && name.trim() || `${workflow.name} 실행`, status: "active", createdAt,
     updatedAt: createdAt, completedAt: null, definitionSnapshot: structuredClone(workflow),
     tasks: workflow.tasks.map(task => ({ taskId: task.id, status: task.dependencies.length ? "blocked" : "ready", startedAt: null, completedAt: null, subtasks: task.subtasks.map(item => ({ itemId: item.id, completed: false })), checklist: task.checklist.map(item => ({ itemId: item.id, checked: false })) })),
     history: [event("instance_started", `“${workflow.name}” 실행을 시작했습니다.`)]
   };
+  return initializeGovernance(instance);
 }
 export const getTaskDefinition = (instance, taskId) => instance.definitionSnapshot.tasks.find(t => t.id === taskId);
 export function requiredChecksComplete(instance, taskId) {
@@ -21,21 +24,24 @@ export function requiredChecksComplete(instance, taskId) {
   return checksDone && subtasksDone;
 }
 export function startTask(instance, taskId) {
+  guardGovernedInteraction(instance, taskId);
   const next = structuredClone(instance), task = next.tasks.find(t => t.taskId === taskId);
   if (!task || task.status !== "ready") throw new Error("현재 시작할 수 없는 Task입니다.");
   task.status = "in_progress"; task.startedAt = now(); next.updatedAt = now();
-  next.history.unshift(event("task_started", `“${getTaskDefinition(next, taskId).title}” 업무를 시작했습니다.`)); return next;
+  next.history.unshift(event("task_started", `“${getTaskDefinition(next, taskId).title}” 업무를 시작했습니다.`)); return auditGovernedMutation(next, "task_started", taskId);
 }
 export function toggleChecklist(instance, taskId, itemId, actor) {
+  guardGovernedInteraction(instance, taskId);
   const next = structuredClone(instance), task = next.tasks.find(t => t.taskId === taskId);
   if (!task || !["ready", "in_progress"].includes(task.status)) throw new Error("현재 체크할 수 없는 Task입니다.");
   if (task.status === "ready") { task.status = "in_progress"; task.startedAt = now(); }
   const check = task.checklist.find(c => c.itemId === itemId);
   if (!actor) throw new Error("사용자 이름을 먼저 입력해 주세요.");
   check.checked = !check.checked; check.checkedBy = check.checked ? actor.name : null; check.checkedUserId = check.checked ? actor.id : null; check.checkedAt = check.checked ? now() : null; next.updatedAt = now();
-  next.history.unshift(event("checklist_changed", actor.name + " · 체크리스트 " + (check.checked ? "체크" : "해제"))); return next;
+  next.history.unshift(event("checklist_changed", actor.name + " · 체크리스트 " + (check.checked ? "체크" : "해제"))); return auditGovernedMutation(next, "checklist_changed", taskId, actor);
 }
 export function toggleSubtask(instance, taskId, itemId, actor) {
+  guardGovernedInteraction(instance, taskId);
   if (!actor) throw new Error("사용자 이름을 먼저 입력해 주세요.");
   const next = structuredClone(instance), task = next.tasks.find(t => t.taskId === taskId);
   if (!task || !["ready", "in_progress"].includes(task.status)) throw new Error("현재 수행할 수 없는 Task입니다.");
@@ -45,7 +51,7 @@ export function toggleSubtask(instance, taskId, itemId, actor) {
   subtask.checkedUserId = subtask.completed ? actor.id : null;
   subtask.checkedAt = subtask.completed ? now() : null;
   next.updatedAt = now();
-  next.history.unshift(event("subtask_changed", actor.name + " · Subtask " + (subtask.completed ? "체크" : "해제"))); return next;
+  next.history.unshift(event("subtask_changed", actor.name + " · Subtask " + (subtask.completed ? "체크" : "해제"))); return auditGovernedMutation(next, "subtask_changed", taskId, actor);
 }
 
 function unlockEligibleTasks(instance) {
@@ -57,7 +63,7 @@ function unlockEligibleTasks(instance) {
 }
 export function completeTask(instance, taskId) {
   if (!requiredChecksComplete(instance, taskId)) throw new Error("필수 체크리스트를 모두 완료해 주세요.");
-  const next = structuredClone(instance), index = next.tasks.findIndex(t => t.taskId === taskId), task = next.tasks[index];
+  const next = usesAiNative(instance) ? completeGovernedTask(instance, taskId) : structuredClone(instance), index = next.tasks.findIndex(t => t.taskId === taskId), task = next.tasks[index];
   if (!task || !["ready", "in_progress"].includes(task.status)) throw new Error("현재 완료할 수 없는 Task입니다.");
   task.status = "completed"; if (!task.startedAt) task.startedAt = now(); task.completedAt = now();
   unlockEligibleTasks(next);
@@ -82,6 +88,7 @@ function connectedTaskIds(instance, taskId) {
 export function resetTask(instance, taskId, scope = "task") {
   if (!getTaskDefinition(instance, taskId)) throw new Error("Reset할 Task를 찾을 수 없습니다.");
   if (!["task", "downstream"].includes(scope)) throw new Error("유효하지 않은 Reset 범위입니다.");
+  if (usesAiNative(instance)) return prepareGovernedReset(instance, taskId, scope);
   const next = structuredClone(instance);
   const targetIds = scope === "downstream" ? connectedTaskIds(next, taskId) : new Set([taskId]);
   next.tasks.filter(task => targetIds.has(task.taskId)).forEach(task => {
@@ -105,7 +112,7 @@ export function resetTask(instance, taskId, scope = "task") {
 }
 
 export function reconcileInstanceStructure(instance, message = "실행 중 Workflow 절차를 수정했습니다.") {
-  const next = structuredClone(instance);
+  const next = usesAiNative(instance) ? reconcileGovernance(instance) : structuredClone(instance);
   const previous = new Map(next.tasks.map(task => [task.taskId, task]));
   next.tasks = next.definitionSnapshot.tasks.map(definition => {
     const current = previous.get(definition.id);
@@ -128,6 +135,6 @@ export function reconcileInstanceStructure(instance, message = "실행 중 Workf
   next.completedAt = allCompleted ? (next.completedAt || now()) : null;
   next.updatedAt = now();
   next.history.unshift(event("workflow_edited", message));
-  return next;
+  return initializeGovernance(next);
 }
 export const progressOf = instance => instance.tasks.length ? Math.round(instance.tasks.filter(t => t.status === "completed").length / instance.tasks.length * 100) : 0;

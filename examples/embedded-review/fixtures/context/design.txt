@@ -1,0 +1,3 @@
+SYNTHETIC DESIGN / DEMO-DES-1
+copy_payload is called by FrameReceiver::receive. The Rx task owns each FrameReceiver. There is no concurrent ISR access to payload_. Buffer ownership transfers at the queue boundary.
+Review excludes WCET, stack sizing, integration, hardware timing, formal safety claims and MISRA compliance certification.

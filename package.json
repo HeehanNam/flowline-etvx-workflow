@@ -1,0 +1,13 @@
+{
+  "name": "flowline-etvx-workflow",
+  "private": true,
+  "scripts": {
+    "build": "node scripts/build-classic-bundle.mjs",
+    "test": "node --test tests/*.test.cjs",
+    "test:ui": "node --test tests/appIntegration.e2e.cjs",
+    "demo:review": "node examples/embedded-review/run-demo.cjs"
+  },
+  "devDependencies": {
+    "jsdom": "31.0.1"
+  }
+}

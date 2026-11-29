@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "simulation": true,
+  "summary": "현재 검토 범위에서 경계 초과 후보를 새로 제기하지 않습니다. 이전 지적의 해결 여부는 사람이 조치 증거와 함께 판단해야 합니다.",
+  "coverage": {
+    "reviewedFiles": [
+      "src/frame_parser.c",
+      "src/frame_receiver.cpp",
+      "include/frame_parser.h"
+    ],
+    "unreviewedFiles": [],
+    "requirementIds": [
+      "REQ-COPY-001",
+      "REQ-RX-002"
+    ]
+  },
+  "findings": [],
+  "recommendation": "ready_for_human_review",
+  "limitations": [
+    "모든 분석 결과는 합성 예시입니다.",
+    "하드웨어 타이밍·WCET·정식 단위시험·전체 MISRA 준수 여부는 판정하지 않았습니다."
+  ]
+}

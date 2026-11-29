@@ -22,20 +22,24 @@ export class ApiRepository {
 
   save(state) {
     const snapshot = structuredClone(state);
-    if (this.mode === "local") {
-      this.saveLocal(snapshot);
-      return Promise.resolve();
+    if ((snapshot.instances || []).some(run => run.governance && (run.governance.mode !== "demonstration" || run.governance.simulation !== true))) {
+      return Promise.reject(new Error("현재 버전은 AI Native 모의 실행만 저장할 수 있습니다."));
     }
-    this.pending = this.pending.then(async () => {
+    if (this.mode === "local") {
+      try { this.saveLocal(snapshot); return Promise.resolve({ state: snapshot }); }
+      catch (error) { return Promise.reject(error); }
+    }
+    const operation = this.pending.catch(() => {}).then(async () => {
       const response = await fetch("/api/state", {
         method: "PUT", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ state: snapshot })
       });
-      if (!response.ok) { const error = await response.json(); throw new Error(error.error || "Workflow 저장에 실패했습니다."); }
-    }).catch(error => {
-      window.alert(error.message + " 변경사항이 서버에 저장되지 않았습니다. 로그인 후 새로고침해 주세요.");
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error || "Workflow 저장에 실패했습니다.");
+      return payload;
     });
-    return this.pending;
+    this.pending = operation;
+    return operation;
   }
 
   loadLocal() {
@@ -50,6 +54,6 @@ export class ApiRepository {
 
   saveLocal(state) {
     try { localStorage.setItem(LOCAL_KEY, JSON.stringify(state)); }
-    catch (error) { console.error("브라우저 저장에 실패했습니다.", error); }
+    catch { throw new Error("브라우저 저장에 실패했습니다. 저장 공간과 브라우저 설정을 확인해 주세요."); }
   }
 }

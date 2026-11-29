@@ -1,0 +1,29 @@
+{
+  "profileId": "DEMO-BUILD-1",
+  "simulation": true,
+  "buildVariant": "review-fixture",
+  "compiler": {
+    "name": "demo-cross-compiler",
+    "version": "fixture-only-not-executed"
+  },
+  "target": {
+    "triple": "arm-none-eabi",
+    "cpu": "cortex-m4",
+    "endianness": "little",
+    "charBits": 8,
+    "intBits": 32,
+    "pointerBits": 32
+  },
+  "languageStandards": {
+    "c": "c99",
+    "cpp": "c++17"
+  },
+  "defines": [
+    "DEMO_REVIEW=1"
+  ],
+  "includePaths": [
+    "include"
+  ],
+  "optimization": "O0",
+  "executionClaim": "No compiler or analyzer was run."
+}

@@ -146,18 +146,37 @@ def get_state():
     return jsonify({"state": json.loads(row[0]) if row else None, "updatedAt": row[1] if row else None})
 
 
+def validate_demonstration_state(state, previous=None):
+    """Phase 1 stores demonstrations only; it is not an execution authority."""
+    for candidate in (previous or {}, state):
+        for run in candidate.get("instances", []):
+            governance = run.get("governance")
+            if governance is not None and (
+                not isinstance(governance, dict)
+                or governance.get("mode") != "demonstration"
+                or governance.get("simulation") is not True
+            ):
+                raise ValueError("현재 서버는 AI Native 모의 실행만 지원합니다. 운영(enforced) 실행의 저장·변경은 지원하지 않습니다.")
+
+
 @app.put("/api/state")
 def put_state():
     if request.headers.get("Origin") and request.headers["Origin"] != request.host_url.rstrip("/"):
         return jsonify({"error": "다른 사이트의 저장 요청은 허용되지 않습니다."}), 403
     body = request.get_json(silent=True) or {}
     state = body.get("state")
-    if not isinstance(state, dict) or not isinstance(state.get("workflows"), list):
+    if not isinstance(state, dict) or not isinstance(state.get("workflows"), list) or not isinstance(state.get("instances", []), list):
         return jsonify({"error": "유효한 Workflow 상태가 필요합니다."}), 400
+    if any(not isinstance(run, dict) for run in state.get("instances", [])):
+        return jsonify({"error": "유효한 실행 상태가 필요합니다."}), 400
     with connection() as db:
         row = db.execute("SELECT payload FROM app_state WHERE id = 1").fetchone()
         try:
-            stamp_checks(state, json.loads(row[0]) if row else None)
+            previous = json.loads(row[0]) if row else None
+            validate_demonstration_state(state, previous)
+            stamp_checks(state, previous)
+        except ValueError as error:
+            return jsonify({"error": str(error)}), 422
         except PermissionError as error:
             return jsonify({"error": str(error)}), 401
         payload = json.dumps(state, ensure_ascii=False, separators=(",", ":"))

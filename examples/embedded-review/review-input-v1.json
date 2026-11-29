@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 1,
+  "simulation": true,
+  "source": {
+    "repository": "urn:example:embedded-review-pilot",
+    "revisionKind": "fixture",
+    "revision": "DEMO-SRC-1",
+    "gitCommit": null,
+    "dirty": false,
+    "manifest": [
+      {
+        "path": "src/frame_parser.c",
+        "artifactId": "source-c-v1",
+        "sha256": "97bc9a926d763ba7d9abeb1989f1a6e760aa49d26e31cacb088fa81eabf35487"
+      },
+      {
+        "path": "src/frame_receiver.cpp",
+        "artifactId": "source-cpp-v1",
+        "sha256": "4d951d38beefbefd5bbf381087fa4ae0e5bf382cfa5553725fc6019d9b038f09"
+      },
+      {
+        "path": "include/frame_parser.h",
+        "artifactId": "source-h-v1",
+        "sha256": "9f547f1388f93877c14e5a7a6bb8c118444ccf70c943bf9215f1de25eff25d65"
+      }
+    ]
+  },
+  "requirementsArtifactId": "requirements-v1",
+  "designArtifactId": "design-v1",
+  "ruleProfileArtifactId": "rules-v1",
+  "buildContextArtifactId": "build-v1",
+  "compileCommandsArtifactId": "compile-commands-v1",
+  "reviewScope": {
+    "files": [
+      "src/frame_parser.c",
+      "src/frame_receiver.cpp",
+      "include/frame_parser.h"
+    ],
+    "translationUnits": [
+      "src/frame_parser.c",
+      "src/frame_receiver.cpp"
+    ],
+    "symbols": [
+      "copy_payload",
+      "FrameReceiver::receive"
+    ],
+    "requirementIds": [
+      "REQ-COPY-001",
+      "REQ-RX-002"
+    ],
+    "exclusions": [
+      "WCET",
+      "stack sizing",
+      "hardware timing",
+      "full unit/integration testing",
+      "MISRA compliance certification"
+    ]
+  },
+  "authorActorId": "demo-author",
+  "changeRequestId": null
+}

@@ -1,0 +1,26 @@
+{
+  "profileId": "DEMO-RULES-1",
+  "simulation": true,
+  "c": {
+    "profile": "PROJECT-DEMO-C",
+    "revision": "1",
+    "misraEdition": null
+  },
+  "cpp": {
+    "profile": "PROJECT-DEMO-CPP",
+    "revision": "1",
+    "misraEdition": null
+  },
+  "rules": [
+    {
+      "ruleId": "DEMO-BOUNDS-001",
+      "description": "Do not read or write beyond declared buffer bounds."
+    },
+    {
+      "ruleId": "DEMO-OWNER-001",
+      "description": "Record task/ISR ownership of mutable buffers."
+    }
+  ],
+  "complianceClaim": "not_evaluated",
+  "productionRequirement": "Replace with project-approved language-specific MISRA edition/amendments/rule catalog and analyzer coverage; do not invent rule mappings."
+}

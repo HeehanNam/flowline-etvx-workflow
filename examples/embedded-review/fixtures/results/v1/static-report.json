@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "simulation": true,
+  "toolId": "static-analysis",
+  "status": "succeeded",
+  "analyzer": {
+    "name": "mock-static-analyzer",
+    "version": "fixture-1"
+  },
+  "configurationDigest": "a7bbf42d777a0ba0ded90575409720d5c4238ef5eb2e3b4402fa4e635110af9d",
+  "requestedTranslationUnits": [
+    "src/frame_parser.c",
+    "src/frame_receiver.cpp"
+  ],
+  "analyzedTranslationUnits": [
+    "src/frame_parser.c",
+    "src/frame_receiver.cpp"
+  ],
+  "unprocessedTranslationUnits": [],
+  "diagnostics": [
+    {
+      "diagnosticId": "D-001",
+      "path": "src/frame_parser.c",
+      "line": 8,
+      "ruleId": "DEMO-BOUNDS-001",
+      "severity": "high",
+      "message": "Loop may copy len + 1 bytes."
+    }
+  ],
+  "limitations": [
+    "No real static analyzer was executed. MISRA compliance is not evaluated."
+  ]
+}

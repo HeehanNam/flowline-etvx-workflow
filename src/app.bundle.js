@@ -96,9 +96,2682 @@ const seedState = { workflows: [{
 __flowlineModules["data/seed"] = { seedState };
 })();
 
+// domain/structuredData.js
+(function () {
+// Portable, synchronous JSON and SHA-256 utilities. No DOM, IO, eval or remote refs.
+const own = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
+const jsonObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
+function unicode(value) {
+  for (let i = 0; i < value.length; i += 1) {
+    const unit = value.charCodeAt(i);
+    if (unit >= 0xd800 && unit <= 0xdbff) {
+      const next = value.charCodeAt(++i);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) throw new Error("JSON에 단독 surrogate가 있습니다.");
+    } else if (unit >= 0xdc00 && unit <= 0xdfff) throw new Error("JSON에 단독 surrogate가 있습니다.");
+  }
+  return value;
+}
+function canonicalJson(value) {
+  const seen = new Set();
+  function encode(item) {
+    if (item === null || typeof item === "boolean") return JSON.stringify(item);
+    if (typeof item === "string") return JSON.stringify(unicode(item));
+    if (typeof item === "number") {
+      if (!Number.isFinite(item)) throw new Error("유한한 JSON 숫자가 필요합니다.");
+      return JSON.stringify(item);
+    }
+    if (!item || typeof item !== "object" || Object.prototype.toString.call(item) !== (Array.isArray(item) ? "[object Array]" : "[object Object]")) throw new Error("JSON 값만 사용할 수 있습니다.");
+    if (seen.has(item)) throw new Error("순환 JSON은 사용할 수 없습니다.");
+    seen.add(item);
+    const encoded = Array.isArray(item)
+      ? "[" + Array.from(item, encode).join(",") + "]"
+      : "{" + Object.keys(item).sort().map(key => JSON.stringify(unicode(key)) + ":" + encode(item[key])).join(",") + "}";
+    seen.delete(item);
+    return encoded;
+  }
+  return encode(value);
+}
+function utf8(text) {
+  unicode(text);
+  const bytes = [];
+  for (const character of text) {
+    const code = character.codePointAt(0);
+    if (code < 128) bytes.push(code);
+    else if (code < 2048) bytes.push(192 | (code >>> 6), 128 | (code & 63));
+    else if (code < 65536) bytes.push(224 | (code >>> 12), 128 | ((code >>> 6) & 63), 128 | (code & 63));
+    else bytes.push(240 | (code >>> 18), 128 | ((code >>> 12) & 63), 128 | ((code >>> 6) & 63), 128 | (code & 63));
+  }
+  return bytes;
+}
+const utf8Size = text => utf8(text).length;
+const SHA_K = [0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
+const rotate = (value, bits) => (value >>> bits) | (value << (32 - bits));
+function sha256Text(text) {
+  const data = utf8(text), length = data.length;
+  data.push(128);
+  while (data.length % 64 !== 56) data.push(0);
+  const high = Math.floor(length / 0x20000000), low = (length * 8) >>> 0;
+  for (let shift = 24; shift >= 0; shift -= 8) data.push((high >>> shift) & 255);
+  for (let shift = 24; shift >= 0; shift -= 8) data.push((low >>> shift) & 255);
+  const hash = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+  for (let offset = 0; offset < data.length; offset += 64) {
+    const words = new Array(64);
+    for (let i = 0; i < 16; i += 1) words[i] = (data[offset + i * 4] << 24) | (data[offset + i * 4 + 1] << 16) | (data[offset + i * 4 + 2] << 8) | data[offset + i * 4 + 3];
+    for (let i = 16; i < 64; i += 1) {
+      const a = words[i - 15], b = words[i - 2];
+      words[i] = (words[i - 16] + (rotate(a, 7) ^ rotate(a, 18) ^ (a >>> 3)) + words[i - 7] + (rotate(b, 17) ^ rotate(b, 19) ^ (b >>> 10))) | 0;
+    }
+    let [a,b,c,d,e,f,g,h] = hash;
+    for (let i = 0; i < 64; i += 1) {
+      const one = (h + (rotate(e,6) ^ rotate(e,11) ^ rotate(e,25)) + ((e & f) ^ (~e & g)) + SHA_K[i] + words[i]) | 0;
+      const two = ((rotate(a,2) ^ rotate(a,13) ^ rotate(a,22)) + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+      h=g; g=f; f=e; e=(d+one)|0; d=c; c=b; b=a; a=(one+two)|0;
+    }
+    [a,b,c,d,e,f,g,h].forEach((word, i) => { hash[i] = (hash[i] + word) | 0; });
+  }
+  return hash.map(word => (word >>> 0).toString(16).padStart(8, "0")).join("");
+}
+const digest = value => sha256Text(canonicalJson(value));
+function pointerGet(value, pointer) {
+  if (pointer === "") return value;
+  if (typeof pointer !== "string" || !pointer.startsWith("/")) throw new Error("유효한 JSON Pointer가 필요합니다.");
+  return pointer.slice(1).split("/").reduce((current, part) => {
+    const key = part.replace(/~1/g, "/").replace(/~0/g, "~");
+    if (!current || typeof current !== "object" || !own(current, key)) return undefined;
+    return current[key];
+  }, value);
+}
+function pointerSet(value, pointer, replacement) {
+  if (pointer === "") return structuredClone(replacement);
+  if (typeof pointer !== "string" || !pointer.startsWith("/")) throw new Error("유효한 JSON Pointer가 필요합니다.");
+  const parts = pointer.slice(1).split("/").map(part => part.replace(/~1/g, "/").replace(/~0/g, "~"));
+  if (parts.some(key => ["__proto__", "prototype", "constructor"].includes(key))) throw new Error("이 입력 경로는 허용되지 않습니다.");
+  let current = value;
+  parts.forEach((key, index) => {
+    if (!jsonObject(current) && !Array.isArray(current)) throw new Error("입력 바인딩의 상위 값은 객체여야 합니다.");
+    if (index === parts.length - 1) current[key] = structuredClone(replacement);
+    else { if (!own(current, key)) current[key] = {}; current = current[key]; }
+  });
+  return value;
+}
+
+// Immutable local registry; supplied review contracts use this supported JSON Schema subset.
+// Unknown schemas/keywords fail closed. No user-provided schema code is evaluated.
+const SCHEMAS = {
+  "urn:flowline:schema:review-input:1": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "urn:flowline:schema:review-input:1",
+    "title": "Embedded C/C++ review input v1",
+    "type": "object",
+    "properties": {
+      "schemaVersion": {
+        "const": 1
+      },
+      "simulation": {
+        "type": "boolean"
+      },
+      "source": {
+        "type": "object",
+        "properties": {
+          "repository": {
+            "type": "string",
+            "minLength": 1
+          },
+          "revisionKind": {
+            "enum": [
+              "git",
+              "fixture"
+            ]
+          },
+          "revision": {
+            "type": "string",
+            "minLength": 1
+          },
+          "gitCommit": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-f0-9]{40,64}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dirty": {
+            "type": "boolean"
+          },
+          "manifest": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "artifactId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                }
+              },
+              "required": [
+                "path",
+                "artifactId",
+                "sha256"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1
+          }
+        },
+        "required": [
+          "repository",
+          "revisionKind",
+          "revision",
+          "gitCommit",
+          "dirty",
+          "manifest"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "revisionKind": {
+                  "const": "git"
+                }
+              },
+              "required": [
+                "revisionKind"
+              ]
+            },
+            "then": {
+              "properties": {
+                "gitCommit": {
+                  "type": "string",
+                  "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "requirementsArtifactId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "designArtifactId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "ruleProfileArtifactId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "buildContextArtifactId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "compileCommandsArtifactId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "reviewScope": {
+        "type": "object",
+        "properties": {
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "translationUnits": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "symbols": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "requirementIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "exclusions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 0
+          }
+        },
+        "required": [
+          "files",
+          "translationUnits",
+          "symbols",
+          "requirementIds",
+          "exclusions"
+        ],
+        "additionalProperties": false
+      },
+      "authorActorId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "changeRequestId": {
+        "anyOf": [
+          {
+            "type": "string",
+            "minLength": 1
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "schemaVersion",
+      "simulation",
+      "source",
+      "requirementsArtifactId",
+      "designArtifactId",
+      "ruleProfileArtifactId",
+      "buildContextArtifactId",
+      "compileCommandsArtifactId",
+      "reviewScope",
+      "authorActorId",
+      "changeRequestId"
+    ],
+    "additionalProperties": false
+  },
+  "urn:flowline:schema:tool-result:1": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "urn:flowline:schema:tool-result:1",
+    "oneOf": [
+      {
+        "type": "object",
+        "properties": {
+          "schemaVersion": {
+            "const": 1
+          },
+          "simulation": {
+            "type": "boolean"
+          },
+          "toolId": {
+            "const": "static-analysis"
+          },
+          "status": {
+            "enum": [
+              "succeeded",
+              "failed",
+              "timeout"
+            ]
+          },
+          "analyzer": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "version": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "name",
+              "version"
+            ],
+            "additionalProperties": false
+          },
+          "configurationDigest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "requestedTranslationUnits": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "analyzedTranslationUnits": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 0,
+            "uniqueItems": true
+          },
+          "unprocessedTranslationUnits": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 0,
+            "uniqueItems": true
+          },
+          "diagnostics": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "diagnosticId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "path": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "line": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "ruleId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "severity": {
+                  "enum": [
+                    "high",
+                    "medium",
+                    "low"
+                  ]
+                },
+                "message": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "diagnosticId",
+                "path",
+                "line",
+                "ruleId",
+                "severity",
+                "message"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 0
+          },
+          "limitations": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1
+          }
+        },
+        "required": [
+          "schemaVersion",
+          "simulation",
+          "toolId",
+          "status",
+          "analyzer",
+          "configurationDigest",
+          "requestedTranslationUnits",
+          "analyzedTranslationUnits",
+          "unprocessedTranslationUnits",
+          "diagnostics",
+          "limitations"
+        ],
+        "additionalProperties": false
+      },
+      {
+        "type": "object",
+        "properties": {
+          "schemaVersion": {
+            "const": 1
+          },
+          "simulation": {
+            "type": "boolean"
+          },
+          "toolId": {
+            "const": "boundary-check"
+          },
+          "status": {
+            "enum": [
+              "succeeded",
+              "failed",
+              "timeout"
+            ]
+          },
+          "configurationDigest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "cases": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "caseId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "expected": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "result": {
+                  "enum": [
+                    "pass",
+                    "fail",
+                    "error"
+                  ]
+                },
+                "observation": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "caseId",
+                "expected",
+                "result",
+                "observation"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1
+          },
+          "limitations": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1
+          }
+        },
+        "required": [
+          "schemaVersion",
+          "simulation",
+          "toolId",
+          "status",
+          "configurationDigest",
+          "cases",
+          "limitations"
+        ],
+        "additionalProperties": false
+      }
+    ]
+  },
+  "urn:flowline:schema:tool-request:1": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "urn:flowline:schema:tool-request:1",
+    "title": "Allowlisted tool request; no shell command",
+    "type": "object",
+    "properties": {
+      "toolId": {
+        "enum": [
+          "static-analysis",
+          "boundary-check",
+          "ai-review"
+        ]
+      },
+      "invocationId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "attemptId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "inputDigest": {
+        "type": "string",
+        "pattern": "^[a-f0-9]{64}$"
+      },
+      "artifactIds": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1
+        },
+        "minItems": 1,
+        "uniqueItems": true
+      },
+      "profileId": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "required": [
+      "toolId",
+      "invocationId",
+      "attemptId",
+      "inputDigest",
+      "artifactIds",
+      "profileId"
+    ],
+    "additionalProperties": false
+  },
+  "urn:flowline:schema:review-output:1": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "urn:flowline:schema:review-output:1",
+    "title": "Untrusted AI review proposal v1",
+    "type": "object",
+    "properties": {
+      "schemaVersion": {
+        "const": 1
+      },
+      "simulation": {
+        "type": "boolean"
+      },
+      "summary": {
+        "type": "string",
+        "minLength": 1
+      },
+      "coverage": {
+        "type": "object",
+        "properties": {
+          "reviewedFiles": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "unreviewedFiles": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 0,
+            "uniqueItems": true
+          },
+          "requirementIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "reviewedFiles",
+          "unreviewedFiles",
+          "requirementIds"
+        ],
+        "additionalProperties": false
+      },
+      "findings": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "candidateId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "category": {
+              "enum": [
+                "memory_safety",
+                "concurrency",
+                "requirements",
+                "coding_rule",
+                "other"
+              ]
+            },
+            "severity": {
+              "enum": [
+                "critical",
+                "high",
+                "medium",
+                "low",
+                "info"
+              ]
+            },
+            "location": {
+              "type": "object",
+              "properties": {
+                "sourceArtifactId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "path": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "symbol": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "lineStart": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "lineEnd": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "required": [
+                "sourceArtifactId",
+                "path",
+                "symbol",
+                "lineStart",
+                "lineEnd"
+              ],
+              "additionalProperties": false
+            },
+            "claim": {
+              "type": "string",
+              "minLength": 1
+            },
+            "ruleRefs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 0
+            },
+            "requirementRefs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 0
+            },
+            "evidenceRefs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1
+            },
+            "uncertainty": {
+              "enum": [
+                "low",
+                "medium",
+                "high"
+              ]
+            },
+            "suggestedAction": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "candidateId",
+            "category",
+            "severity",
+            "location",
+            "claim",
+            "ruleRefs",
+            "requirementRefs",
+            "evidenceRefs",
+            "uncertainty",
+            "suggestedAction"
+          ],
+          "additionalProperties": false
+        },
+        "minItems": 0
+      },
+      "recommendation": {
+        "enum": [
+          "request_changes",
+          "ready_for_human_review",
+          "insufficient_context"
+        ]
+      },
+      "limitations": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1
+        },
+        "minItems": 1
+      }
+    },
+    "required": [
+      "schemaVersion",
+      "simulation",
+      "summary",
+      "coverage",
+      "findings",
+      "recommendation",
+      "limitations"
+    ],
+    "additionalProperties": false
+  },
+  "urn:flowline:schema:core:2": {
+    "$id": "urn:flowline:schema:core:2",
+    "$defs": {
+      "Role": {
+        "type": "object",
+        "properties": {
+          "roleId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "kind": {
+            "enum": [
+              "human",
+              "ai",
+              "service"
+            ]
+          },
+          "autonomyTier": {
+            "anyOf": [
+              {
+                "enum": [
+                  "T1",
+                  "T2",
+                  "T3",
+                  "T4"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "roleId",
+          "kind",
+          "autonomyTier",
+          "capabilities"
+        ],
+        "additionalProperties": false
+      },
+      "Step": {
+        "type": "object",
+        "properties": {
+          "stepId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "kind": {
+            "enum": [
+              "deterministic",
+              "ai",
+              "human"
+            ]
+          },
+          "roleId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "dependsOn": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 0,
+            "uniqueItems": true
+          },
+          "toolId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "subtaskId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "stepId",
+          "title",
+          "kind",
+          "roleId",
+          "dependsOn",
+          "toolId",
+          "subtaskId"
+        ],
+        "additionalProperties": false
+      },
+      "AllowedTool": {
+        "type": "object",
+        "properties": {
+          "toolId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "adapterVersion": {
+            "type": "string",
+            "minLength": 1
+          },
+          "requestSchemaRef": {
+            "type": "string",
+            "minLength": 1
+          },
+          "resultSchemaRef": {
+            "type": "string",
+            "minLength": 1
+          },
+          "effects": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "read_source",
+                "write_evidence"
+              ]
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "timeoutSeconds": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "maxAttempts": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "allowedRoleIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "toolId",
+          "adapterVersion",
+          "requestSchemaRef",
+          "resultSchemaRef",
+          "effects",
+          "timeoutSeconds",
+          "maxAttempts",
+          "allowedRoleIds"
+        ],
+        "additionalProperties": false
+      },
+      "Gate": {
+        "type": "object",
+        "properties": {
+          "gateId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "stage": {
+            "enum": [
+              "entry",
+              "validation",
+              "exit"
+            ]
+          },
+          "validator": {
+            "type": "string",
+            "minLength": 1
+          },
+          "validatorVersion": {
+            "type": "string",
+            "minLength": 1
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "params": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "gateId",
+          "stage",
+          "validator",
+          "validatorVersion",
+          "required",
+          "params"
+        ],
+        "additionalProperties": false
+      },
+      "ExecutionContract": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": "1.0.0"
+          },
+          "purpose": {
+            "type": "string",
+            "minLength": 1
+          },
+          "mode": {
+            "enum": [
+              "manual",
+              "assisted",
+              "conditional",
+              "automatic"
+            ]
+          },
+          "inputSchemaRef": {
+            "type": "string",
+            "minLength": 1
+          },
+          "outputSchemaRef": {
+            "type": "string",
+            "minLength": 1
+          },
+          "inputBindings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "inputPointer": {
+                  "type": "string"
+                },
+                "fromTaskId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "fromPointer": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "inputPointer",
+                "fromTaskId",
+                "fromPointer"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 0
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Role"
+            },
+            "minItems": 1
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Step"
+            },
+            "minItems": 1
+          },
+          "toolPolicy": {
+            "type": "object",
+            "properties": {
+              "allowedTools": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/AllowedTool"
+                },
+                "minItems": 0
+              },
+              "network": {
+                "enum": [
+                  "none",
+                  "allowlist"
+                ]
+              },
+              "writeScope": {
+                "const": "evidence_only"
+              },
+              "credentialsLocation": {
+                "const": "runner_secret_store"
+              }
+            },
+            "required": [
+              "allowedTools",
+              "network",
+              "writeScope",
+              "credentialsLocation"
+            ],
+            "additionalProperties": false
+          },
+          "gates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Gate"
+            },
+            "minItems": 1
+          },
+          "approvalPolicy": {
+            "type": "object",
+            "properties": {
+              "requiredRoleId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "quorum": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "distinctFromRoles": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "minItems": 0,
+                "uniqueItems": true
+              },
+              "humanOnly": {
+                "const": true
+              },
+              "subjectVersion": {
+                "const": 1
+              },
+              "allowBlockingDeviation": {
+                "const": false
+              }
+            },
+            "required": [
+              "requiredRoleId",
+              "quorum",
+              "distinctFromRoles",
+              "humanOnly",
+              "subjectVersion",
+              "allowBlockingDeviation"
+            ],
+            "additionalProperties": false
+          },
+          "reworkPolicy": {
+            "type": "object",
+            "properties": {
+              "targetTaskId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "resetScope": {
+                "const": "downstream"
+              },
+              "maxAttempts": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "onExhausted": {
+                "const": "human_escalation"
+              }
+            },
+            "required": [
+              "targetTaskId",
+              "resetScope",
+              "maxAttempts",
+              "onExhausted"
+            ],
+            "additionalProperties": false
+          },
+          "evidencePolicy": {
+            "type": "object",
+            "properties": {
+              "requiredKinds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "minItems": 1,
+                "uniqueItems": true
+              },
+              "immutable": {
+                "const": true
+              },
+              "contentHash": {
+                "const": "sha256"
+              },
+              "jsonCanonicalization": {
+                "const": "RFC8785"
+              }
+            },
+            "required": [
+              "requiredKinds",
+              "immutable",
+              "contentHash",
+              "jsonCanonicalization"
+            ],
+            "additionalProperties": false
+          },
+          "traceability": {
+            "type": "object",
+            "properties": {
+              "wbsId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "requirementRefs": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "minItems": 0,
+                "uniqueItems": true
+              }
+            },
+            "required": [
+              "wbsId",
+              "requirementRefs"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "contractVersion",
+          "purpose",
+          "mode",
+          "inputSchemaRef",
+          "outputSchemaRef",
+          "inputBindings",
+          "roles",
+          "steps",
+          "toolPolicy",
+          "gates",
+          "approvalPolicy",
+          "reworkPolicy",
+          "evidencePolicy",
+          "traceability"
+        ],
+        "additionalProperties": false
+      },
+      "ToolInvocation": {
+        "type": "object",
+        "properties": {
+          "invocationId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "attemptId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "stepId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "toolId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "adapterVersion": {
+            "type": "string",
+            "minLength": 1
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1
+          },
+          "executorActorId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "request": {
+            "$ref": "urn:flowline:schema:tool-request:1"
+          },
+          "requestDigest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "timeout",
+              "cancelled"
+            ]
+          },
+          "startedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "finishedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resultArtifactId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "simulation": {
+            "type": "boolean"
+          },
+          "provenance": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "invocationId",
+          "attemptId",
+          "stepId",
+          "toolId",
+          "adapterVersion",
+          "idempotencyKey",
+          "executorActorId",
+          "request",
+          "requestDigest",
+          "status",
+          "startedAt",
+          "finishedAt",
+          "resultArtifactId",
+          "error",
+          "simulation",
+          "provenance"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "queued"
+                }
+              },
+              "required": [
+                "status"
+              ]
+            },
+            "then": {
+              "properties": {
+                "startedAt": {
+                  "type": "null"
+                },
+                "finishedAt": {
+                  "type": "null"
+                },
+                "resultArtifactId": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "running"
+                }
+              },
+              "required": [
+                "status"
+              ]
+            },
+            "then": {
+              "properties": {
+                "startedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "finishedAt": {
+                  "type": "null"
+                },
+                "resultArtifactId": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "enum": [
+                    "succeeded",
+                    "failed",
+                    "timeout",
+                    "cancelled"
+                  ]
+                }
+              },
+              "required": [
+                "status"
+              ]
+            },
+            "then": {
+              "properties": {
+                "finishedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "succeeded"
+                }
+              },
+              "required": [
+                "status"
+              ]
+            },
+            "then": {
+              "properties": {
+                "startedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "resultArtifactId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "error": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "enum": [
+                    "failed",
+                    "timeout"
+                  ]
+                }
+              },
+              "required": [
+                "status"
+              ]
+            },
+            "then": {
+              "properties": {
+                "error": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          }
+        ]
+      },
+      "Disposition": {
+        "type": "object",
+        "properties": {
+          "findingId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "candidateId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "originAttemptId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "severity": {
+            "enum": [
+              "critical",
+              "high",
+              "medium",
+              "low",
+              "info"
+            ]
+          },
+          "sourceFindingRefs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "artifactId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "kind": {
+                  "enum": [
+                    "tool_diagnostic",
+                    "ai_candidate"
+                  ]
+                },
+                "itemId": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "artifactId",
+                "kind",
+                "itemId"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1
+          },
+          "decision": {
+            "enum": [
+              "confirmed_defect",
+              "false_positive",
+              "fixed",
+              "accepted_deviation",
+              "deferred"
+            ]
+          },
+          "actorId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "roleId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "rationale": {
+            "type": "string",
+            "minLength": 1
+          },
+          "evidenceRefs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "verificationEvidenceRefs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 0,
+            "uniqueItems": true
+          },
+          "identityAssurance": {
+            "enum": [
+              "demo",
+              "server_session"
+            ]
+          }
+        },
+        "required": [
+          "findingId",
+          "candidateId",
+          "originAttemptId",
+          "severity",
+          "sourceFindingRefs",
+          "decision",
+          "actorId",
+          "roleId",
+          "at",
+          "rationale",
+          "evidenceRefs",
+          "verificationEvidenceRefs",
+          "identityAssurance"
+        ],
+        "additionalProperties": false
+      },
+      "EntryDecision": {
+        "type": "object",
+        "properties": {
+          "subject": {
+            "type": "object",
+            "properties": {
+              "instanceId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "taskId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "attemptId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "contractDigest": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "inputDigest": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "dependencyDigest": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "roleBindingsDigest": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              }
+            },
+            "required": [
+              "instanceId",
+              "taskId",
+              "attemptId",
+              "contractDigest",
+              "inputDigest",
+              "dependencyDigest",
+              "roleBindingsDigest"
+            ],
+            "additionalProperties": false
+          },
+          "subjectDigest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "evaluatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "evaluatorActorId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "result": {
+            "enum": [
+              "pass",
+              "fail",
+              "error",
+              "unknown"
+            ]
+          },
+          "gateResults": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "gateId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "result": {
+                  "enum": [
+                    "pass",
+                    "fail",
+                    "error",
+                    "unknown"
+                  ]
+                },
+                "reason": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "gateId",
+                "result",
+                "reason"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1
+          },
+          "simulation": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "subject",
+          "subjectDigest",
+          "evaluatedAt",
+          "evaluatorActorId",
+          "result",
+          "gateResults",
+          "simulation"
+        ],
+        "additionalProperties": false
+      },
+      "Approval": {
+        "type": "object",
+        "properties": {
+          "approvalId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "stage": {
+            "const": "completion"
+          },
+          "decision": {
+            "enum": [
+              "approved",
+              "changes_requested"
+            ]
+          },
+          "actorId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "roleId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "subjectDigest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          },
+          "identityAssurance": {
+            "enum": [
+              "demo",
+              "server_session"
+            ]
+          }
+        },
+        "required": [
+          "approvalId",
+          "stage",
+          "decision",
+          "actorId",
+          "roleId",
+          "at",
+          "subjectDigest",
+          "reason",
+          "identityAssurance"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "urn:flowline:schema:activity-input:1": {
+    "type": "object",
+    "properties": {
+      "schemaVersion": {
+        "const": 1
+      },
+      "simulation": {
+        "const": true
+      },
+      "objective": {
+        "type": "string",
+        "minLength": 1
+      },
+      "context": {
+        "type": "object"
+      },
+      "artifactIds": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1
+        },
+        "uniqueItems": true
+      },
+      "authorActorId": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "required": [
+      "schemaVersion",
+      "simulation",
+      "objective",
+      "context",
+      "artifactIds",
+      "authorActorId"
+    ],
+    "additionalProperties": false,
+    "$id": "urn:flowline:schema:activity-input:1"
+  },
+  "urn:flowline:schema:activity-output:1": {
+    "type": "object",
+    "properties": {
+      "schemaVersion": {
+        "const": 1
+      },
+      "simulation": {
+        "const": true
+      },
+      "summary": {
+        "type": "string",
+        "minLength": 1
+      },
+      "deliverables": {
+        "type": "array",
+        "minItems": 1,
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "title": {
+              "type": "string",
+              "minLength": 1
+            },
+            "content": {
+              "type": "string",
+              "minLength": 1
+            },
+            "evidenceRefs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "id",
+            "title",
+            "content",
+            "evidenceRefs"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "limitations": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "required": [
+      "schemaVersion",
+      "simulation",
+      "summary",
+      "deliverables",
+      "limitations"
+    ],
+    "additionalProperties": false,
+    "$id": "urn:flowline:schema:activity-output:1"
+  }
+};
+function resolveSchema(ref, root) {
+  if (typeof ref !== "string") return null;
+  const at = ref.indexOf("#"), base = at < 0 ? ref : ref.slice(0, at), fragment = at < 0 ? "" : ref.slice(at + 1);
+  const document = base ? (own(SCHEMAS, base) ? SCHEMAS[base] : null) : root;
+  if (!document) return null;
+  try { const schema = fragment ? pointerGet(document, fragment) : document; return schema === undefined ? null : { schema, root: document }; }
+  catch { return null; }
+}
+const hasSchema = ref => !!resolveSchema(ref, null);
+const KEYWORDS = new Set(["$schema","$id","$ref","$defs","title","description","$comment","default","examples","type","const","enum","required","properties","additionalProperties","items","minItems","maxItems","uniqueItems","minLength","maxLength","pattern","format","minimum","maximum","exclusiveMinimum","exclusiveMaximum","allOf","anyOf","oneOf","if","then","else","not","minProperties","maxProperties"]);
+function same(a,b) { try { return canonicalJson(a) === canonicalJson(b); } catch { return false; } }
+function validateSchema(ref, value) {
+  const located = resolveSchema(ref, null);
+  if (!located) return ["지원하지 않는 스키마: " + String(ref)];
+  const errors = [];
+  try { canonicalJson(value); } catch (error) { return [error.message]; }
+  function check(schema, item, path, root, out, depth) {
+    if (depth > 100) { out.push(path + ": 스키마 깊이 초과"); return; }
+    if (schema === true) return;
+    if (schema === false || !jsonObject(schema)) { out.push(path + ": 허용되지 않은 값"); return; }
+    const unsupported = Object.keys(schema).filter(key => !KEYWORDS.has(key));
+    if (unsupported.length) { out.push(path + ": 지원하지 않는 schema keyword " + unsupported.join(", ")); return; }
+    if (schema.$ref) {
+      const found = resolveSchema(schema.$ref, root);
+      if (!found) out.push(path + ": 미등록 schema reference " + schema.$ref);
+      else check(found.schema, item, path, found.root, out, depth + 1);
+    }
+    const trial = sub => { const failures = []; check(sub, item, path, root, failures, depth + 1); return failures; };
+    if (schema.allOf) schema.allOf.forEach(sub => out.push(...trial(sub)));
+    if (schema.anyOf && !schema.anyOf.some(sub => trial(sub).length === 0)) out.push(path + ": anyOf 불일치");
+    if (schema.oneOf && schema.oneOf.filter(sub => trial(sub).length === 0).length !== 1) out.push(path + ": oneOf 불일치");
+    if (schema.not && !trial(schema.not).length) out.push(path + ": 금지된 값");
+    if (schema.if) { const branch = trial(schema.if).length ? schema.else : schema.then; if (branch !== undefined) out.push(...trial(branch)); }
+    if (own(schema,"const") && !same(item,schema.const)) out.push(path + ": const 불일치");
+    if (schema.enum && !schema.enum.some(option => same(item,option))) out.push(path + ": 허용 값 불일치");
+    if (schema.type) {
+      const types = Array.isArray(schema.type) ? schema.type : [schema.type];
+      const actual = item === null ? "null" : Array.isArray(item) ? "array" : typeof item;
+      if (!types.some(type => type === actual || (type === "integer" && typeof item === "number" && Number.isInteger(item)))) { out.push(path + ": type " + types.join("|") + " 필요"); return; }
+    }
+    if (typeof item === "string") {
+      const size = Array.from(item).length;
+      if (schema.minLength !== undefined && size < schema.minLength) out.push(path + ": 문자열이 너무 짧음");
+      if (schema.maxLength !== undefined && size > schema.maxLength) out.push(path + ": 문자열이 너무 김");
+      if (schema.pattern && !(new RegExp(schema.pattern, "u")).test(item)) out.push(path + ": pattern 불일치");
+      if (schema.format === "date-time" && (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(item) || !Number.isFinite(Date.parse(item)))) out.push(path + ": date-time 불일치");
+      else if (schema.format && schema.format !== "date-time") out.push(path + ": 지원하지 않는 format " + schema.format);
+    }
+    if (typeof item === "number") {
+      if (schema.minimum !== undefined && item < schema.minimum) out.push(path + ": minimum 미충족");
+      if (schema.maximum !== undefined && item > schema.maximum) out.push(path + ": maximum 초과");
+      if (schema.exclusiveMinimum !== undefined && item <= schema.exclusiveMinimum) out.push(path + ": exclusiveMinimum 미충족");
+      if (schema.exclusiveMaximum !== undefined && item >= schema.exclusiveMaximum) out.push(path + ": exclusiveMaximum 초과");
+    }
+    if (Array.isArray(item)) {
+      if (schema.minItems !== undefined && item.length < schema.minItems) out.push(path + ": 필수 항목 부족");
+      if (schema.maxItems !== undefined && item.length > schema.maxItems) out.push(path + ": 항목 수 초과");
+      if (schema.uniqueItems && new Set(item.map(canonicalJson)).size !== item.length) out.push(path + ": 중복 항목");
+      if (schema.items !== undefined) item.forEach((entry,index) => check(schema.items,entry,path+"/"+index,root,out,depth+1));
+    }
+    if (jsonObject(item)) {
+      (schema.required || []).forEach(key => { if (!own(item,key)) out.push(path + "/" + key + ": 필수 값 누락"); });
+      if (schema.minProperties !== undefined && Object.keys(item).length < schema.minProperties) out.push(path + ": 필수 속성 부족");
+      if (schema.maxProperties !== undefined && Object.keys(item).length > schema.maxProperties) out.push(path + ": 속성 수 초과");
+      Object.keys(item).forEach(key => {
+        if (own(schema.properties || {},key)) check(schema.properties[key],item[key],path+"/"+key,root,out,depth+1);
+        else if (schema.additionalProperties === false) out.push(path + "/" + key + ": 정의되지 않은 속성");
+        else if (jsonObject(schema.additionalProperties)) check(schema.additionalProperties,item[key],path+"/"+key,root,out,depth+1);
+      });
+    }
+  }
+  try { check(located.schema,value,"$",located.root,errors,0); } catch (error) { errors.push("스키마 검사 실패: " + error.message); }
+  return errors;
+}
+
+__flowlineModules["domain/structuredData"] = { canonicalJson, utf8Size, sha256Text, digest, pointerGet, pointerSet, hasSchema, validateSchema };
+})();
+
+// domain/aiNativeEngine.js
+(function () {
+const { createId } = __flowlineModules["utils/id"];
+const { canonicalJson, digest, sha256Text, utf8Size, pointerGet, pointerSet, validateSchema, hasSchema } = __flowlineModules["domain/structuredData"];
+
+const own = (object, key) => Object.prototype.hasOwnProperty.call(object || {}, key);
+const now = () => new Date().toISOString();
+const CORE = "urn:flowline:schema:core:2#/$defs/";
+const TERMINAL = new Set(["rejected", "accepted", "execution_failed", "cancelled", "invalidated"]);
+const VALIDATORS = new Set(["input_schema", "baseline_binding", "actor_capabilities", "output_schema", "tool_receipts", "coverage_complete", "boundary_cases_pass", "findings_disposition", "evidence_integrity", "author_reviewer_separation", "execution_assurance"]);
+const taskDefinition = (run, id) => run.definitionSnapshot.tasks.find(task => task.id === id);
+const runtime = (run, id) => run.tasks.find(task => task.taskId === id);
+const problem = (code, message, details) => { const error = new Error(message); error.code = code; if (details) error.details = details; return error; };
+const hasExecutionContract = task => own(task, "executionContract");
+const usesAiNative = run => own(run, "governance") || (own(run.definitionSnapshot, "schemaVersion") && run.definitionSnapshot.schemaVersion !== 1) || run.definitionSnapshot.tasks.some(hasExecutionContract);
+function actorIdOf(actor) {
+  if (!actor || (!actor.name && actor.id === undefined)) throw problem("ACTOR_REQUIRED", "수행자 이름을 입력해 주세요.");
+  if (actor.id !== undefined && actor.id !== null && String(actor.id).trim()) return String(actor.id);
+  if (typeof actor.name !== "string" || !actor.name.trim()) throw problem("ACTOR_REQUIRED", "수행자 이름을 입력해 주세요.");
+  return "demo:" + actor.name.trim();
+}
+function contractDigest(task) {
+  const value = {};
+  ["id", "dependencies", "entry", "instructions", "exit", "subtasks", "checklist", "executionContract"].forEach(key => { if (own(task, key)) value[key] = task[key]; });
+  return digest(value);
+}
+function unique(values) { return values.length === new Set(values).size; }
+function graphErrors(nodes, idKey, dependencyKey) {
+  const errors = [], ids = nodes.map(item => item[idKey]), visited = new Set(), active = new Set();
+  if (!unique(ids)) errors.push("중복 식별자가 있습니다.");
+  function visit(id) {
+    if (active.has(id)) { errors.push("순환 의존 관계가 있습니다."); return; }
+    if (visited.has(id)) return;
+    const node = nodes.find(item => item[idKey] === id);
+    if (!node) { errors.push("참조가 없는 의존 관계: " + id); return; }
+    active.add(id); (node[dependencyKey] || []).forEach(visit); active.delete(id); visited.add(id);
+  }
+  ids.forEach(visit);
+  return errors;
+}
+function validateExecutionContract(task) {
+  if (!hasExecutionContract(task)) return [];
+  const contract = task.executionContract;
+  const errors = validateSchema(CORE + "ExecutionContract", contract);
+  if (errors.length) return errors;
+  if (contract.contractVersion !== "1.0.0") errors.push("지원하지 않는 contractVersion입니다.");
+  [contract.inputSchemaRef, contract.outputSchemaRef].forEach(ref => { if (!hasSchema(ref)) errors.push("미등록 입출력 스키마: " + ref); });
+  if (!unique(contract.roles.map(role => role.roleId))) errors.push("중복 역할 ID입니다.");
+  if (!unique(contract.gates.map(gate => gate.gateId))) errors.push("중복 gate ID입니다.");
+  if (!unique(contract.toolPolicy.allowedTools.map(tool => tool.toolId))) errors.push("중복 도구 ID입니다.");
+  if (!unique(contract.steps.filter(step => step.toolId !== null).map(step => step.toolId))) errors.push("현재 실증은 하나의 toolId를 하나의 step에만 연결할 수 있습니다. 같은 step의 재시도는 maxAttempts로 설정하세요.");
+  errors.push(...graphErrors(contract.steps, "stepId", "dependsOn"));
+  const roles = new Set(contract.roles.map(role => role.roleId)), tools = new Set(contract.toolPolicy.allowedTools.map(tool => tool.toolId));
+  contract.steps.forEach(step => {
+    if (!roles.has(step.roleId)) errors.push("step 역할 참조가 없습니다: " + step.roleId);
+    if (step.toolId !== null && !tools.has(step.toolId)) errors.push("step 도구가 허용 목록에 없습니다: " + step.toolId);
+    if (step.subtaskId !== null && !(task.subtasks || []).some(item => item.id === step.subtaskId)) errors.push("step Subtask 참조가 없습니다: " + step.subtaskId);
+  });
+  contract.gates.forEach(gate => {
+    if (!/^(review|activity)\./.test(gate.validator) || !VALIDATORS.has(gate.validator.split(".")[1]) || gate.validatorVersion !== "1.0.0") errors.push("지원하지 않는 검증 규칙: " + gate.validator);
+  });
+  if (!roles.has(contract.approvalPolicy.requiredRoleId)) errors.push("승인 역할이 없습니다.");
+  if (contract.approvalPolicy.quorum !== 1) errors.push("현재 실증은 지정 검토자 1인의 승인(quorum: 1)을 지원합니다.");
+  if (contract.roles.find(role => role.roleId === contract.approvalPolicy.requiredRoleId)?.kind !== "human" || !contract.approvalPolicy.humanOnly) errors.push("이 실증은 인간 승인 역할이 필요합니다.");
+  contract.approvalPolicy.distinctFromRoles.forEach(roleId => { if (!roles.has(roleId)) errors.push("분리 역할 참조가 없습니다: " + roleId); });
+  contract.toolPolicy.allowedTools.forEach(tool => {
+    if (!hasSchema(tool.requestSchemaRef) || !hasSchema(tool.resultSchemaRef)) errors.push("미등록 도구 스키마: " + tool.toolId);
+    if (tool.effects.some(effect => !["read_source", "write_evidence"].includes(effect))) errors.push("지원하지 않는 도구 부작용: " + tool.toolId);
+    if (tool.allowedRoleIds.some(roleId => !roles.has(roleId))) errors.push("도구 역할 참조가 없습니다: " + tool.toolId);
+  });
+  if (contract.toolPolicy.network !== "none" || contract.toolPolicy.writeScope !== "evidence_only") errors.push("현재 단계는 네트워크 없는 증거 생성만 지원합니다.");
+  return errors;
+}
+function appendRevision(run, reason, actorId = "demo:system") {
+  const revision = { revisionId: createId("definition"), createdAt: now(), actorId, reason, definitionDigest: digest(run.definitionSnapshot), snapshot: structuredClone(run.definitionSnapshot) };
+  run.governance.definitionRevisions.push(revision); run.governance.activeDefinitionRevisionId = revision.revisionId;
+  return revision;
+}
+function initializeGovernance(instance) {
+  const run = structuredClone(instance);
+  if (!usesAiNative(run)) return run;
+  if (own(run.definitionSnapshot, "schemaVersion") && run.definitionSnapshot.schemaVersion !== 2) throw problem("UNSUPPORTED_SCHEMA", "지원하지 않는 Workflow schemaVersion입니다.");
+  if (own(run, "schemaVersion") && run.schemaVersion !== 2) throw problem("UNSUPPORTED_SCHEMA", "지원하지 않는 실행 schemaVersion입니다.");
+  run.schemaVersion = 2;
+  if (!own(run, "governance")) {
+    run.governance = { mode: "demonstration", simulation: true, stateRevision: 0, activeDefinitionRevisionId: null, definitionRevisions: [], artifacts: [], attempts: [], reworkRequests: [], auditEvents: [], archivedTasks: [] };
+    appendRevision(run, "실행 시작 시 정의 보존");
+  }
+  if (!run.governance || !["demonstration", "enforced"].includes(run.governance.mode)) throw problem("INVALID_GOVERNANCE", "governance 모드가 유효하지 않습니다.");
+  ["definitionRevisions", "artifacts", "attempts", "reworkRequests", "auditEvents", "archivedTasks"].forEach(key => { if (!Array.isArray(run.governance[key])) throw problem("INVALID_GOVERNANCE", "governance." + key + " 배열이 필요합니다."); });
+  if (!Number.isInteger(run.governance.stateRevision) || run.governance.stateRevision < 0) throw problem("INVALID_GOVERNANCE", "유효한 stateRevision이 필요합니다.");
+  run.tasks.forEach(task => { if (hasExecutionContract(taskDefinition(run, task.taskId)) && !own(task, "execution")) task.execution = { activeAttemptId: null, phase: "waiting_for_inputs" }; });
+  return run;
+}
+function editable(instance, taskId) {
+  const run = initializeGovernance(instance);
+  if (!run.governance || run.governance.mode !== "demonstration" || run.governance.simulation !== true) throw problem("ENFORCED_UNSUPPORTED", "현재 단계는 demonstration만 수행합니다. enforced 실행은 서버 권한 구현이 필요합니다.");
+  if (!taskDefinition(run, taskId) || !runtime(run, taskId)) throw problem("TASK_NOT_FOUND", "Task를 찾을 수 없습니다.");
+  if (!hasExecutionContract(taskDefinition(run, taskId)) && run.governance.definitionRevisions.some(revision => hasExecutionContract(revision.snapshot.tasks.find(task => task.id === taskId)))) throw problem("CONTRACT_REMOVAL_UNSUPPORTED", "실행 중 계약을 제거하여 검증·승인을 우회할 수 없습니다.");
+  const errors = validateExecutionContract(taskDefinition(run, taskId));
+  if (errors.length) throw problem("INVALID_CONTRACT", errors.join("\n"));
+  return run;
+}
+function auditGovernedMutation(instance, type, taskId, actor = "demo:system") {
+  if (!usesAiNative(instance)) return instance;
+  return touch(instance, type, actor, taskId, runtime(instance, taskId)?.execution?.activeAttemptId || null);
+}
+function touch(run, type, actor, taskId, attemptId, details = {}) {
+  const at = now(), actorId = typeof actor === "string" ? actor : actorIdOf(actor);
+  run.governance.stateRevision += 1; run.updatedAt = at;
+  run.governance.auditEvents.push({ eventId: createId("audit"), at, type, actorId, taskId: taskId || null, attemptId: attemptId || null, details });
+  run.history.unshift({ id: createId("event"), at, type, message: actorId + " · " + type });
+  return run;
+}
+function getActiveAttempt(instance, taskId) {
+  const id = runtime(instance, taskId)?.execution?.activeAttemptId;
+  return (instance.governance?.attempts || []).find(attempt => attempt.attemptId === id && attempt.taskId === taskId) || null;
+}
+function currentAttempt(run, taskId, allowTerminal = false) {
+  const attempt = getActiveAttempt(run, taskId);
+  if (!attempt) throw problem("ATTEMPT_REQUIRED", "입력을 확정하여 수행 회차를 먼저 시작해 주세요.");
+  if (!allowTerminal && TERMINAL.has(attempt.state)) throw problem("ATTEMPT_TERMINAL", "종료된 수행 회차는 변경할 수 없습니다. Reset 후 새 회차를 시작해 주세요.");
+  return attempt;
+}
+function checksSnapshot(task) {
+  return { subtasks: (task.subtasks || []).map(item => ({ itemId: item.itemId, completed: !!item.completed })), checklist: (task.checklist || []).map(item => ({ itemId: item.itemId, checked: !!item.checked })) };
+}
+function requiredChecks(run, taskId) {
+  const task = runtime(run, taskId), definition = taskDefinition(run, taskId);
+  return definition.checklist.filter(item => item.required).every(item => task.checklist.some(state => state.itemId === item.id && state.checked)) && definition.subtasks.filter(item => item.required).every(item => task.subtasks.some(state => state.itemId === item.id && state.completed));
+}
+function artifactText(artifact) {
+  if (!artifact || typeof artifact.uri !== "string") return null;
+  const match = /^data:([^,]*),([\s\S]*)$/.exec(artifact.uri);
+  if (!match || match[1].includes(";base64")) return null;
+  try { return decodeURIComponent(match[2]); } catch { return null; }
+}
+function getArtifactContent(instance, artifactId) {
+  const artifact = instance.governance?.artifacts.find(item => item.artifactId === artifactId), text = artifactText(artifact);
+  if (text === null) return null;
+  if (artifact.mediaType.includes("json")) { try { return JSON.parse(text); } catch { return null; } }
+  return text;
+}
+function artifactValid(artifact) {
+  const text = artifactText(artifact);
+  return text !== null && artifact.sha256 === sha256Text(text) && artifact.sizeBytes === utf8Size(text) && artifact.simulation === true;
+}
+function addArtifacts(run, incoming, actor) {
+  if (!Array.isArray(incoming)) throw problem("INVALID_ARTIFACTS", "artifacts 배열이 필요합니다.");
+  incoming.forEach(source => {
+    if (!source || typeof source.artifactId !== "string" || !source.artifactId || typeof source.kind !== "string" || !source.kind) throw problem("INVALID_ARTIFACT", "artifactId와 kind가 필요합니다.");
+    const value = structuredClone(source), provided = own(value, "content");
+    if (provided) {
+      const text = typeof value.content === "string" && !String(value.mediaType || "").includes("json") ? value.content : canonicalJson(value.content);
+      value.mediaType = value.mediaType || (typeof value.content === "string" ? "text/plain" : "application/json");
+      if (value.sha256 && value.sha256 !== sha256Text(text)) throw problem("ARTIFACT_HASH_MISMATCH", "artifact 내용과 sha256이 다릅니다: " + value.artifactId);
+      value.uri = "data:" + value.mediaType + ";charset=utf-8," + encodeURIComponent(text);
+      value.sha256 = sha256Text(text); value.sizeBytes = utf8Size(text); delete value.content;
+    }
+    value.version = value.version || "1"; value.createdAt = value.createdAt || now(); value.producerActorId = actorIdOf(actor); value.simulation = true;
+    if (!artifactValid(value)) throw problem("ARTIFACT_UNRESOLVED", "증거 bytes를 확인할 수 없습니다. content를 포함해 주세요: " + value.artifactId);
+    const old = run.governance.artifacts.find(item => item.artifactId === value.artifactId);
+    if (old) {
+      if (old.sha256 !== value.sha256 || old.kind !== value.kind || old.mediaType !== value.mediaType || old.version !== value.version) throw problem("ARTIFACT_IMMUTABLE", "같은 artifactId의 내용을 덮어쓸 수 없습니다.");
+    } else run.governance.artifacts.push(value);
+  });
+}
+function addJsonArtifact(run, attempt, kind, content, actor) {
+  const artifactId = createId(kind), artifact = { artifactId, kind, mediaType: "application/json", version: "1", content };
+  addArtifacts(run, [artifact], actor); attempt.evidenceRefs.push(artifactId); return artifactId;
+}
+function bindDependencies(run, taskId) {
+  const definition = taskDefinition(run, taskId), contract = definition.executionContract;
+  const ids = Array.from(new Set([...(definition.dependencies || []), ...(contract?.inputBindings || []).map(binding => binding.fromTaskId)]));
+  return ids.map(id => {
+    const parent = runtime(run, id);
+    if (!parent || parent.status !== "completed" || !parent.completionToken) throw problem("DEPENDENCY_NOT_CURRENT", "선행 완료가 필요합니다: " + id);
+    if (!own(parent, "publishedOutputs")) throw problem("DEPENDENCY_OUTPUT_REQUIRED", "선행 산출물을 발행해 주세요: " + id);
+    const parentDefinition = taskDefinition(run, id), accepted = getActiveAttempt(run, id);
+    if (!hasExecutionContract(parentDefinition) && run.governance.definitionRevisions.some(revision => hasExecutionContract(revision.snapshot.tasks.find(task => task.id === id)))) throw problem("DEPENDENCY_STALE", "선행 업무의 실행 계약이 제거되었습니다: " + id);
+    if (hasExecutionContract(parentDefinition)) {
+      if (!accepted || accepted.state !== "accepted" || parent.execution.phase !== "accepted" || accepted.contractDigest !== contractDigest(parentDefinition) || accepted.inputDigest !== digest(accepted.inputs) || accepted.outputDigest !== digest(accepted.output) || digest(parent.publishedOutputs.activityResult) !== accepted.outputDigest) throw problem("DEPENDENCY_STALE", "선행 완료의 입력·출력·계약이 변경되었습니다: " + id);
+      const expected = { ...validationSubject(run, id, accepted), validationSummaryDigest: digest(accepted.validations) };
+      if (digest(expected) !== accepted.approvalSubjectDigest || evidenceErrors(run, parentDefinition.executionContract, accepted).length) throw problem("DEPENDENCY_STALE", "선행 완료의 검증·승인 근거가 변경되었습니다: " + id);
+    }
+    return { taskId: id, completionToken: parent.completionToken, outputDigest: digest(parent.publishedOutputs) };
+  });
+}
+function getSuggestedInputs(instance, taskId, actor) {
+  const definition = taskDefinition(instance, taskId), contract = definition?.executionContract;
+  const author = actorIdOf(actor);
+  let input = contract?.inputSchemaRef === "urn:flowline:schema:activity-input:1"
+    ? { schemaVersion: 1, simulation: true, objective: contract.purpose || definition.title, context: {}, artifactIds: [], authorActorId: author }
+    : { schemaVersion: 1, simulation: true, authorActorId: author };
+  (contract?.inputBindings || []).forEach(binding => {
+    const parent = runtime(instance, binding.fromTaskId), value = pointerGet(parent?.publishedOutputs, binding.fromPointer);
+    if (value !== undefined) input = pointerSet(input, binding.inputPointer, value);
+  });
+  return input;
+}
+function roleErrors(contract, attempt) {
+  const errors = [], bindings = attempt.roleBindings || [];
+  if (!unique(bindings.map(binding => binding.roleId))) errors.push("역할 binding이 중복되었습니다.");
+  contract.roles.forEach(role => { if (!bindings.some(binding => binding.roleId === role.roleId && typeof binding.actorId === "string" && binding.actorId)) errors.push("역할 수행자가 없습니다: " + role.roleId); });
+  bindings.forEach(binding => { if (!contract.roles.some(role => role.roleId === binding.roleId)) errors.push("정의되지 않은 역할: " + binding.roleId); });
+  const author = bindings.find(binding => binding.roleId === "author");
+  if (attempt.inputs.authorActorId && author?.actorId !== attempt.inputs.authorActorId) errors.push("입력 작성자와 author 역할이 다릅니다.");
+  const approvalActor = bindings.find(binding => binding.roleId === contract.approvalPolicy.requiredRoleId)?.actorId;
+  if (contract.approvalPolicy.distinctFromRoles.some(roleId => bindings.some(binding => binding.roleId === roleId && binding.actorId === approvalActor))) errors.push("작성자와 승인자는 달라야 합니다.");
+  return errors;
+}
+function baselineErrors(run, taskId, attempt) {
+  const errors = [], contract = taskDefinition(run, taskId).executionContract;
+  try { if (digest(bindDependencies(run, taskId)) !== digest(attempt.dependencyBindings)) errors.push("선행 산출물의 완료 토큰 또는 내용이 변경되었습니다."); } catch (error) { errors.push(error.message); }
+  contract.inputBindings.forEach(binding => {
+    const upstream = pointerGet(runtime(run, binding.fromTaskId)?.publishedOutputs, binding.fromPointer), actual = pointerGet(attempt.inputs, binding.inputPointer);
+    if (upstream === undefined || actual === undefined || digest(upstream) !== digest(actual)) errors.push("입력 binding 불일치: " + binding.inputPointer);
+  });
+  if (attempt.inputs.source?.dirty) errors.push("수정 중인 기준선은 검토할 수 없습니다.");
+  const refs = [...(attempt.inputs.artifactIds || []), ...(attempt.inputs.source?.manifest || []).map(item => item.artifactId)];
+  ["requirementsArtifactId", "designArtifactId", "ruleProfileArtifactId", "buildContextArtifactId", "compileCommandsArtifactId"].forEach(key => { if (attempt.inputs[key]) refs.push(attempt.inputs[key]); });
+  refs.forEach(id => { if (!artifactValid(run.governance.artifacts.find(artifact => artifact.artifactId === id))) errors.push("입력 증거를 읽을 수 없습니다: " + id); });
+  (attempt.inputs.source?.manifest || []).forEach(entry => { if (run.governance.artifacts.find(artifact => artifact.artifactId === entry.artifactId)?.sha256 !== entry.sha256) errors.push("소스 manifest hash 불일치: " + entry.path); });
+  if (attempt.inputs.source) {
+    const manifest = attempt.inputs.source.manifest;
+    if (!unique(manifest.map(entry => entry.path)) || !unique(manifest.map(entry => entry.artifactId))) errors.push("소스 manifest 경로/ID 중복");
+    (attempt.inputs.reviewScope?.files || []).forEach(path => { if (!manifest.some(entry => entry.path === path)) errors.push("검토 파일이 기준선 manifest에 없습니다: " + path); });
+    (attempt.inputs.reviewScope?.translationUnits || []).forEach(path => { if (!attempt.inputs.reviewScope.files.includes(path)) errors.push("분석 단위가 검토 파일 범위에 없습니다: " + path); });
+  }
+  return errors;
+}
+function evidenceErrors(run, contract, attempt) {
+  const errors = [], refs = attempt.evidenceRefs || [], artifacts = refs.map(id => run.governance.artifacts.find(item => item.artifactId === id));
+  if (!unique(refs)) errors.push("증거 참조가 중복되었습니다.");
+  artifacts.forEach((artifact, index) => { if (!artifactValid(artifact)) errors.push("증거 bytes/hash 확인 실패: " + refs[index]); });
+  contract.evidencePolicy.requiredKinds.forEach(kind => { if (!artifacts.some(artifact => artifact?.kind === kind)) errors.push("필수 증거 종류 누락: " + kind); });
+  const nestedRefs = [...(attempt.output?.deliverables || []).flatMap(item => item.evidenceRefs || []), ...(attempt.output?.findings || []).flatMap(item => item.evidenceRefs || []), ...(attempt.dispositions || []).flatMap(item => [...(item.evidenceRefs || []), ...(item.verificationEvidenceRefs || []), ...(item.sourceFindingRefs || []).map(ref => ref.artifactId)])];
+  nestedRefs.forEach(id => { if (!refs.includes(id) || !artifactValid(run.governance.artifacts.find(item => item.artifactId === id))) errors.push("연결된 증거가 현재 manifest에 없습니다: " + id); });
+  return errors;
+}
+function currentResult(run, attempt, toolId) {
+  const invocation = [...attempt.toolInvocations].reverse().find(item => item.toolId === toolId);
+  return invocation?.status === "succeeded" ? { invocation, artifact: run.governance.artifacts.find(item => item.artifactId === invocation.resultArtifactId), value: getArtifactContent(run, invocation.resultArtifactId) } : null;
+}
+function toolErrors(run, contract, attempt, params = {}) {
+  const errors = [], required = params.requiredToolIds || contract.steps.filter(step => step.toolId).map(step => step.toolId);
+  required.forEach(id => { if (!currentResult(run, attempt, id)) errors.push("필수 도구 성공 기록 누락: " + id); });
+  if (!unique(attempt.toolInvocations.map(item => item.invocationId))) errors.push("도구 invocation ID 중복");
+  if (!unique(attempt.toolInvocations.map(item => item.idempotencyKey))) errors.push("도구 idempotency key 중복");
+  attempt.toolInvocations.forEach(invocation => {
+    errors.push(...validateSchema(CORE + "ToolInvocation", invocation));
+    const policy = contract.toolPolicy.allowedTools.find(tool => tool.toolId === invocation.toolId), step = contract.steps.find(item => item.stepId === invocation.stepId);
+    if (!policy || !step || step.toolId !== invocation.toolId) { errors.push("허용되지 않은 도구/step: " + invocation.toolId); return; }
+    if (invocation.adapterVersion !== policy.adapterVersion || invocation.attemptId !== attempt.attemptId || invocation.simulation !== true) errors.push("도구 실행 버전/회차/모의 표시 불일치");
+    const allowedActors = attempt.roleBindings.filter(binding => policy.allowedRoleIds.includes(binding.roleId)).map(binding => binding.actorId);
+    if (!allowedActors.includes(invocation.executorActorId)) errors.push("도구 실행 역할이 유효하지 않습니다.");
+    errors.push(...validateSchema(policy.requestSchemaRef, invocation.request));
+    if (digest(invocation.request) !== invocation.requestDigest || invocation.request.attemptId !== attempt.attemptId || invocation.request.inputDigest !== attempt.inputDigest || invocation.request.invocationId !== invocation.invocationId || invocation.request.toolId !== invocation.toolId) errors.push("도구 요청 binding/digest 불일치");
+    (invocation.request.artifactIds || []).forEach(id => { if (!attempt.evidenceRefs.includes(id) || !artifactValid(run.governance.artifacts.find(item => item.artifactId === id))) errors.push("도구 입력 증거 누락: " + id); });
+    const isLatest = [...attempt.toolInvocations].reverse().find(item => item.toolId === invocation.toolId) === invocation;
+    if (["queued", "running"].includes(invocation.status) || (isLatest && invocation.status !== "succeeded")) errors.push("도구가 성공 종료되지 않았습니다: " + invocation.status);
+    const elapsed = Date.parse(invocation.finishedAt) - Date.parse(invocation.startedAt);
+    if (invocation.status === "succeeded" && (!Number.isFinite(elapsed) || elapsed < 0 || elapsed > policy.timeoutSeconds * 1000)) errors.push("도구 실행 시간/timeout 불일치");
+    if (Date.parse(invocation.startedAt) < Date.parse(attempt.entryDecision?.evaluatedAt)) errors.push("진입 검사 이전 도구 호출입니다.");
+    const result = getArtifactContent(run, invocation.resultArtifactId);
+    if (invocation.status === "succeeded" && !attempt.evidenceRefs.includes(invocation.resultArtifactId)) errors.push("도구 결과가 증거 manifest에 없습니다.");
+    if (invocation.status === "succeeded") errors.push(...validateSchema(policy.resultSchemaRef, result));
+    if (isLatest && invocation.toolId === "ai-review" && invocation.status === "succeeded" && digest(result) !== attempt.outputDigest) errors.push("AI 도구 원본 결과와 검토 출력이 다릅니다.");
+    if (invocation.status === "succeeded" && result?.status && result.status !== "succeeded") errors.push("도구 보고서가 성공 결과가 아닙니다.");
+    const buildContext = attempt.inputs.buildContextArtifactId ? getArtifactContent(run, attempt.inputs.buildContextArtifactId) : attempt.inputs;
+    if (result?.configurationDigest && (!buildContext || result.configurationDigest !== digest(buildContext))) errors.push("도구 보고서 빌드 설정이 다릅니다.");
+    step.dependsOn.forEach(id => {
+      const dependency = contract.steps.find(item => item.stepId === id);
+      if (dependency?.toolId) {
+        const prior = currentResult(run, attempt, dependency.toolId)?.invocation;
+        if (!prior || Date.parse(prior.finishedAt) > Date.parse(invocation.startedAt)) errors.push("도구 step 선후관계 불일치");
+      }
+    });
+  });
+  contract.toolPolicy.allowedTools.forEach(tool => { if (attempt.toolInvocations.filter(item => item.toolId === tool.toolId).length > tool.maxAttempts) errors.push("도구 재시도 한도 초과: " + tool.toolId); });
+  return errors;
+}
+function coverageErrors(run, attempt) {
+  const errors = [], scope = attempt.inputs.reviewScope;
+  if (!scope || !attempt.output?.coverage) return ["검토 범위가 없습니다."];
+  const covered = attempt.output.coverage;
+  if (covered.unreviewedFiles.length || scope.files.some(file => !covered.reviewedFiles.includes(file)) || covered.reviewedFiles.some(file => !scope.files.includes(file))) errors.push("코드 검토 범위가 완전하지 않습니다.");
+  if (digest([...scope.requirementIds].sort()) !== digest([...covered.requirementIds].sort())) errors.push("요구사항 검토 범위 불일치");
+  const staticReport = currentResult(run, attempt, "static-analysis")?.value;
+  if (!staticReport || staticReport.unprocessedTranslationUnits?.length || digest([...scope.translationUnits].sort()) !== digest([...(staticReport.analyzedTranslationUnits || [])].sort()) || digest([...scope.translationUnits].sort()) !== digest([...(staticReport.requestedTranslationUnits || [])].sort())) errors.push("정적분석 translation unit 누락/범위 불일치");
+  const rules = getArtifactContent(run, attempt.inputs.ruleProfileArtifactId)?.rules || [];
+  (attempt.output.findings || []).forEach(finding => {
+    const entry = attempt.inputs.source.manifest.find(item => item.artifactId === finding.location.sourceArtifactId && item.path === finding.location.path), text = entry ? getArtifactContent(run, entry.artifactId) : null;
+    if (!entry || !scope.files.includes(finding.location.path) || typeof text !== "string" || finding.location.lineEnd < finding.location.lineStart || finding.location.lineEnd > text.split("\n").length) errors.push("AI 지적 위치가 현재 소스 범위와 다릅니다: " + finding.candidateId);
+    if (finding.requirementRefs.some(id => !scope.requirementIds.includes(id)) || finding.ruleRefs.some(id => !rules.some(rule => rule.ruleId === id))) errors.push("AI 지적의 요구사항/규칙 참조가 기준선에 없습니다: " + finding.candidateId);
+  });
+  (staticReport?.diagnostics || []).forEach(diagnostic => { if (!scope.files.includes(diagnostic.path)) errors.push("정적분석 지적이 검토 파일 범위를 벗어났습니다."); });
+  return errors;
+}
+function boundaryErrors(run, attempt, params) {
+  const report = currentResult(run, attempt, "boundary-check")?.value, cases = report?.cases || [], ids = cases.map(item => item.caseId), required = params.requiredCaseIds || [];
+  const errors = [];
+  if (!required.length) errors.push("필수 경계값 case ID 정의가 없습니다.");
+  if (!unique(ids)) errors.push("경계값 case ID 중복");
+  required.forEach(id => { if (cases.filter(item => item.caseId === id && item.result === "pass").length !== 1) errors.push("필수 경계값 누락/실패: " + id); });
+  if (params.rejectUnknownCases && ids.some(id => !required.includes(id))) errors.push("정의되지 않은 경계값 case ID");
+  if (cases.some(item => item.result !== "pass")) errors.push("경계값 검사 실패 또는 미확인");
+  return errors;
+}
+function findingsErrors(run, contract, attempt, params = {}) {
+  const errors = [], sources = [], outputArtifact = currentResult(run, attempt, "ai-review")?.artifact || attempt.evidenceRefs.map(id => run.governance.artifacts.find(item => item.artifactId === id)).find(item => item?.kind === "ai_output" && digest(getArtifactContent(run, item.artifactId)) === attempt.outputDigest);
+  const addSource = (artifactId, kind, itemId, severity) => { if (!sources.some(item => item.artifactId === artifactId && item.kind === kind && item.itemId === itemId)) sources.push({ artifactId, kind, itemId, severity }); };
+  const report = currentResult(run, attempt, "static-analysis");
+  (report?.value?.diagnostics || []).forEach(item => addSource(report.artifact.artifactId, "tool_diagnostic", item.diagnosticId, item.severity));
+  (attempt.output?.findings || []).forEach(item => { if (!outputArtifact) errors.push("AI 지적 원본 artifact 누락"); else addSource(outputArtifact.artifactId, "ai_candidate", item.candidateId, item.severity); });
+  const sourceKey = ref => canonicalJson([ref.artifactId, ref.kind, ref.itemId]);
+  const sourceItem = ref => {
+    const data = getArtifactContent(run, ref.artifactId), entries = ref.kind === "tool_diagnostic" ? data?.diagnostics : data?.findings;
+    return entries?.find(item => (item.diagnosticId || item.candidateId) === ref.itemId);
+  };
+  // Reuse a closed finding only from a completed acceptance whose original
+  // approval still binds its evidence and dispositions. Current runtime checks
+  // belong to a later attempt, so reconstruct the historical check projection.
+  function acceptedDecisionIsCurrent(previous) {
+    if (previous.state !== "accepted" || !previous.finishedAt) return false;
+    try {
+      const revision = run.governance.definitionRevisions.find(item => item.revisionId === previous.definitionRevisionId);
+      const definition = revision?.snapshot.tasks.find(item => item.id === previous.taskId);
+      if (!definition || validateExecutionContract(definition).length || revision.definitionDigest !== digest(revision.snapshot)) return false;
+      const priorContract = definition.executionContract;
+      const historical = { ...run, definitionSnapshot: revision.snapshot, tasks: [{ taskId: previous.taskId, ...previous.legacyCheckSnapshot }] };
+      if (integrityErrors(historical, previous.taskId, previous).length || roleErrors(priorContract, previous).length || evidenceErrors(run, priorContract, previous).length) return false;
+      const subject = validationSubject(historical, previous.taskId, previous), subjectDigest = digest(subject);
+      if (previous.validationSubjectDigest !== subjectDigest) return false;
+      if (priorContract.gates.some(gate => {
+        const records = previous.validations.filter(record => record.gateId === gate.gateId);
+        return gate.required && (records.length !== 1 || records[0].result !== "pass" || records[0].subjectDigest !== subjectDigest || records[0].validator !== gate.validator || records[0].validatorVersion !== gate.validatorVersion);
+      })) return false;
+      const expected = { ...subject, validationSummaryDigest: digest(previous.validations) }, expectedDigest = digest(expected);
+      if (previous.approvalSubjectDigest !== expectedDigest || digest(previous.approvalSubject) !== expectedDigest) return false;
+      const roleId = priorContract.approvalPolicy.requiredRoleId;
+      const actorIds = previous.roleBindings.filter(binding => binding.roleId === roleId).map(binding => binding.actorId), latest = new Map();
+      previous.approvals.filter(approval => !validateSchema(CORE + "Approval", approval).length && approval.subjectDigest === expectedDigest && approval.roleId === roleId && actorIds.includes(approval.actorId) && approval.identityAssurance === "demo").forEach(approval => latest.set(approval.actorId, approval));
+      return [...latest.values()].filter(approval => approval.decision === "approved").length >= priorContract.approvalPolicy.quorum && ![...latest.values()].some(approval => approval.decision === "changes_requested");
+    } catch { return false; }
+  }
+  const historicalSources = new Map(), resolved = new Map();
+  const rememberSource = (ref, severity) => {
+    const actual = sourceItem(ref);
+    historicalSources.set(sourceKey(ref), { ...ref, severity: actual?.severity || severity });
+  };
+  run.governance.attempts.filter(previous => previous.taskId === attempt.taskId && previous.ordinal < attempt.ordinal).sort((a, b) => a.ordinal - b.ordinal).forEach(previous => {
+    const previousOutput = currentResult(run, previous, "ai-review")?.artifact?.artifactId || previous.evidenceRefs.find(id => run.governance.artifacts.find(item => item.artifactId === id)?.kind === "ai_output" && digest(getArtifactContent(run, id)) === previous.outputDigest);
+    const previousStatic = currentResult(run, previous, "static-analysis")?.artifact?.artifactId;
+    previous.evidenceRefs.forEach(id => {
+      const artifact = run.governance.artifacts.find(item => item.artifactId === id), data = getArtifactContent(run, id);
+      if (artifact?.kind === "static_report" && id === previousStatic) (data?.diagnostics || []).forEach(item => rememberSource({ artifactId: id, kind: "tool_diagnostic", itemId: item.diagnosticId }, item.severity));
+      if (artifact?.kind === "ai_output" && id === previousOutput) (data?.findings || []).forEach(item => rememberSource({ artifactId: id, kind: "ai_candidate", itemId: item.candidateId }, item.severity));
+    });
+    const accepted = acceptedDecisionIsCurrent(previous), priorContract = run.governance.definitionRevisions.find(item => item.revisionId === previous.definitionRevisionId)?.snapshot.tasks.find(item => item.id === previous.taskId)?.executionContract;
+    (previous.dispositions || []).forEach(disposition => {
+      disposition.sourceFindingRefs.forEach(ref => {
+        rememberSource(ref, disposition.severity);
+        const key = sourceKey(ref);
+        if (["confirmed_defect", "deferred"].includes(disposition.decision)) resolved.set(key, false);
+        else if (accepted && ["fixed", "false_positive", "accepted_deviation"].includes(disposition.decision)) {
+          const sameSource = previous.dispositions.filter(item => item.sourceFindingRefs.some(source => sourceKey(source) === key));
+          const authorized = priorContract?.roles.some(role => role.roleId === disposition.roleId && role.kind === "human") && disposition.roleId === priorContract.approvalPolicy.requiredRoleId && previous.roleBindings.some(binding => binding.roleId === disposition.roleId && binding.actorId === disposition.actorId);
+          const blocking = (params.blockingSeverities || ["critical", "high"]).includes(historicalSources.get(key).severity);
+          if (sameSource.length === 1 && authorized && !validateSchema(CORE + "Disposition", disposition).length && disposition.identityAssurance === "demo" && sourceItem(ref) && !(blocking && disposition.decision === "accepted_deviation")) resolved.set(key, true);
+        }
+      });
+    });
+  });
+  historicalSources.forEach((source, key) => { if (resolved.get(key) !== true) addSource(source.artifactId, source.kind, source.itemId, source.severity); });
+  // An explicit current re-opening must be checked even when an older accepted
+  // attempt had resolved the same immutable source reference.
+  attempt.dispositions.forEach(disposition => disposition.sourceFindingRefs.forEach(ref => addSource(ref.artifactId, ref.kind, ref.itemId, sourceItem(ref)?.severity || disposition.severity)));
+  const approvalRole = contract.approvalPolicy.requiredRoleId, reviewer = attempt.roleBindings.find(binding => binding.roleId === approvalRole)?.actorId;
+  attempt.dispositions.forEach(item => {
+    errors.push(...validateSchema(CORE + "Disposition", item));
+    if (item.actorId !== reviewer || item.roleId !== approvalRole || item.identityAssurance !== "demo") errors.push("사람 검토자 판정이 필요합니다.");
+    if (!item.rationale?.trim()) errors.push("지적 판정 근거 누락");
+    if (item.decision === "fixed" && (!item.verificationEvidenceRefs.length || item.originAttemptId === attempt.attemptId)) errors.push("수정 판정에는 이전 회차와 재검증 근거가 필요합니다.");
+    if (item.decision === "fixed") {
+      const origin = run.governance.attempts.find(previous => previous.attemptId === item.originAttemptId);
+      if (!origin || origin.inputDigest === attempt.inputDigest) errors.push("수정된 기준선이 확인되지 않습니다.");
+      if (origin?.inputs.source && attempt.inputs.source && digest(origin.inputs.source.manifest) === digest(attempt.inputs.source.manifest)) errors.push("코드 수정 내용이 이전 기준선과 같습니다.");
+      ["static-analysis", "boundary-check"].filter(toolId => contract.toolPolicy.allowedTools.some(tool => tool.toolId === toolId)).forEach(toolId => {
+        const evidenceId = currentResult(run, attempt, toolId)?.artifact?.artifactId;
+        if (!evidenceId || !item.verificationEvidenceRefs.includes(evidenceId)) errors.push("수정 재검증의 현재 도구 증거가 필요합니다: " + toolId);
+      });
+    }
+    item.sourceFindingRefs.forEach(ref => {
+      const source = getArtifactContent(run, ref.artifactId), entries = ref.kind === "tool_diagnostic" ? source?.diagnostics : source?.findings;
+      if (!entries?.some(entry => (entry.diagnosticId || entry.candidateId) === ref.itemId)) errors.push("원본 지적 참조가 유효하지 않습니다.");
+    });
+  });
+  sources.forEach(source => {
+    const matches = attempt.dispositions.filter(item => item.sourceFindingRefs.some(ref => ref.artifactId === source.artifactId && ref.kind === source.kind && ref.itemId === source.itemId));
+    if (matches.length !== 1) { errors.push("원본 지적의 사람 판정 누락/중복: " + source.itemId); return; }
+    const item = matches[0], blocking = (params.blockingSeverities || ["critical", "high"]).includes(source.severity);
+    if (item.decision === "confirmed_defect" || (blocking && !["fixed", "false_positive"].includes(item.decision))) errors.push("해소되지 않은 지적: " + item.findingId);
+  });
+  return errors;
+}
+function gateErrors(run, taskId, attempt, gate) {
+  const contract = taskDefinition(run, taskId).executionContract, type = gate.validator.split(".")[1];
+  if (!VALIDATORS.has(type) || !/^(activity|review)\./.test(gate.validator) || gate.validatorVersion !== "1.0.0") return ["지원하지 않는 검증 규칙"];
+  if (type === "input_schema") return validateSchema(contract.inputSchemaRef, attempt.inputs);
+  if (type === "output_schema") return validateSchema(contract.outputSchemaRef, attempt.output);
+  if (type === "baseline_binding") return baselineErrors(run, taskId, attempt);
+  if (["actor_capabilities", "author_reviewer_separation"].includes(type)) return roleErrors(contract, attempt);
+  if (type === "evidence_integrity") return evidenceErrors(run, contract, attempt);
+  if (type === "tool_receipts") return toolErrors(run, contract, attempt, gate.params);
+  if (type === "coverage_complete") return coverageErrors(run, attempt);
+  if (type === "boundary_cases_pass") return boundaryErrors(run, attempt, gate.params);
+  if (type === "findings_disposition") return findingsErrors(run, contract, attempt, gate.params);
+  if (type === "execution_assurance") return run.governance.mode === "demonstration" && run.governance.simulation === true && attempt.inputs.simulation === true && attempt.output?.simulation === true ? [] : ["실증 전용 실행 표시에 맞지 않습니다."];
+  return ["검증기를 찾을 수 없습니다."];
+}
+function entrySubject(run, attempt) {
+  return { instanceId: run.id, taskId: attempt.taskId, attemptId: attempt.attemptId, contractDigest: attempt.contractDigest, inputDigest: digest(attempt.inputs), dependencyDigest: digest(attempt.dependencyBindings), roleBindingsDigest: digest(attempt.roleBindings) };
+}
+function validationSubject(run, taskId, attempt) {
+  const manifest = [...attempt.evidenceRefs].sort().map(id => {
+    const item = run.governance.artifacts.find(artifact => artifact.artifactId === id);
+    if (!item) throw problem("EVIDENCE_MISSING", "증거를 찾을 수 없습니다: " + id);
+    const value = {}; ["artifactId", "kind", "mediaType", "version", "sha256", "sizeBytes", "createdAt", "producerActorId", "simulation"].forEach(key => { value[key] = item[key]; }); return value;
+  });
+  return { subjectVersion: 1, instanceId: run.id, taskId, attemptId: attempt.attemptId, contractDigest: contractDigest(taskDefinition(run, taskId)), inputDigest: digest(attempt.inputs), outputDigest: digest(attempt.output), evidenceManifestDigest: digest(manifest), dispositionDigest: digest(attempt.dispositions), dependencyDigest: digest(attempt.dependencyBindings), toolInvocationDigest: digest(attempt.toolInvocations), roleBindingsDigest: digest(attempt.roleBindings), entryDecisionDigest: digest(attempt.entryDecision), legacyCheckDigest: digest(checksSnapshot(runtime(run, taskId))) };
+}
+function integrityErrors(run, taskId, attempt) {
+  const errors = [];
+  if (attempt.contractDigest !== contractDigest(taskDefinition(run, taskId))) errors.push("수행 계약이 변경되었습니다.");
+  if (attempt.inputDigest !== digest(attempt.inputs)) errors.push("입력 digest가 변경되었습니다.");
+  if (attempt.outputDigest !== digest(attempt.output)) errors.push("출력 digest가 변경되었습니다.");
+  if (!attempt.entryDecision || attempt.entryDecision.result !== "pass" || attempt.entryDecision.subjectDigest !== digest(entrySubject(run, attempt)) || digest(attempt.entryDecision.subject) !== attempt.entryDecision.subjectDigest) errors.push("유효한 사전 진입 결정이 없습니다.");
+  return errors;
+}
+function beginAttempt(instance, taskId, inputs, actor, options = {}) {
+  const run = editable(instance, taskId), definition = taskDefinition(run, taskId), task = runtime(run, taskId), contract = definition.executionContract;
+  if (!hasExecutionContract(definition)) throw problem("CONTRACT_REQUIRED", "실행 계약이 없는 수동 업무입니다.");
+  if (!["ready", "in_progress"].includes(task.status)) throw problem("TASK_NOT_READY", "현재 시작할 수 없는 업무입니다.");
+  const previous = getActiveAttempt(run, taskId);
+  if (previous) throw problem("RESET_REQUIRED", "기존 수행 회차를 보존하려면 Reset 후 다시 시작해 주세요.");
+  const history = run.governance.attempts.filter(attempt => attempt.taskId === taskId);
+  if (history.length >= contract.reworkPolicy.maxAttempts) throw problem("ATTEMPTS_EXHAUSTED", "재수행 한도에 도달했습니다. 사람의 절차 검토가 필요합니다.");
+  addArtifacts(run, options.artifacts || [], actor);
+  const at = now(), attempt = { attemptId: createId("attempt"), taskId, ordinal: history.length + 1, previousAttemptId: history.at(-1)?.attemptId || null, definitionRevisionId: run.governance.activeDefinitionRevisionId, contractDigest: contractDigest(definition), state: "executing", startedAt: at, finishedAt: null, trigger: history.length ? "rework" : "initial", inputs: structuredClone(inputs), inputDigest: digest(inputs), dependencyBindings: bindDependencies(run, taskId), roleBindings: structuredClone(options.roleBindings || []), entryDecision: null, toolInvocations: [], output: null, outputDigest: digest(null), dispositions: [], evidenceRefs: [], validationSubjectDigest: null, validations: [], approvalSubject: null, approvalSubjectDigest: null, approvals: [], legacyCheckSnapshot: checksSnapshot(task) };
+  attempt.evidenceRefs = Array.from(new Set([...(options.artifacts || []).map(item => item.artifactId), ...(inputs.artifactIds || []), ...(inputs.source?.manifest || []).map(item => item.artifactId), ...["requirementsArtifactId", "designArtifactId", "ruleProfileArtifactId", "buildContextArtifactId", "compileCommandsArtifactId"].map(key => inputs[key]).filter(Boolean)]));
+  if (!attempt.roleBindings.length) throw problem("ROLE_BINDINGS_REQUIRED", "작성자와 검토자 역할을 지정해 주세요.");
+  const entryGates = contract.gates.filter(gate => gate.stage === "entry");
+  const gateResults = entryGates.map(gate => { const errors = gateErrors(run, taskId, attempt, gate); return { gateId: gate.gateId, result: errors.length ? "fail" : "pass", reason: errors.join("; ") || "진입 조건 충족" }; });
+  const errors = [...validateSchema(contract.inputSchemaRef, inputs), ...baselineErrors(run, taskId, attempt), ...roleErrors(contract, attempt), ...gateResults.filter(result => result.result !== "pass" && entryGates.find(gate => gate.gateId === result.gateId)?.required).map(result => result.reason)];
+  if (errors.length) throw problem("ENTRY_BLOCKED", Array.from(new Set(errors)).join("\n"));
+  const subject = entrySubject(run, attempt);
+  attempt.entryDecision = { subject, subjectDigest: digest(subject), evaluatedAt: at, evaluatorActorId: actorIdOf(actor), result: "pass", gateResults, simulation: true };
+  addJsonArtifact(run, attempt, "activity_input", inputs, actor);
+  run.governance.attempts.push(attempt); task.execution = { activeAttemptId: attempt.attemptId, phase: "executing" }; task.status = "in_progress"; task.startedAt = task.startedAt || at;
+  run.governance.reworkRequests.filter(item => item.taskId === taskId && item.state === "requested").forEach(item => { item.toAttemptId = attempt.attemptId; item.state = "in_progress"; });
+  return touch(run, "attempt_started", actor, taskId, attempt.attemptId);
+}
+function ensureReviewer(contract, attempt, actor) {
+  const actorId = actorIdOf(actor), roleId = contract.approvalPolicy.requiredRoleId, role = contract.roles.find(item => item.roleId === roleId);
+  if ((actor.kind && actor.kind !== "human") || role?.kind !== "human" || !attempt.roleBindings.some(binding => binding.roleId === roleId && binding.actorId === actorId)) throw problem("REVIEWER_REQUIRED", "지정한 인간 검토자로 이름을 변경해 주세요.");
+  if (contract.approvalPolicy.distinctFromRoles.some(id => attempt.roleBindings.some(binding => binding.roleId === id && binding.actorId === actorId))) throw problem("ROLE_SEPARATION", "작성자는 자신의 결과를 최종 승인할 수 없습니다.");
+  return { actorId, roleId };
+}
+function invalidateDecision(run, attempt, reason) {
+  if (attempt.approvalSubject || attempt.validations.length) run.governance.auditEvents.push({ eventId: createId("audit"), at: now(), type: "decision_superseded", actorId: "demo:system", taskId: attempt.taskId, attemptId: attempt.attemptId, details: { reason, validations: structuredClone(attempt.validations), approvalSubject: structuredClone(attempt.approvalSubject), approvalSubjectDigest: attempt.approvalSubjectDigest } });
+  attempt.validations = []; attempt.validationSubjectDigest = null; attempt.approvalSubject = null; attempt.approvalSubjectDigest = null;
+}
+function recordResult(instance, taskId, payload, actor) {
+  const run = editable(instance, taskId), attempt = currentAttempt(run, taskId), contract = taskDefinition(run, taskId).executionContract;
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw problem("INVALID_RESULT", "결과 envelope가 필요합니다.");
+  if (Object.keys(payload).some(key => !["output", "artifacts", "evidenceRefs", "toolInvocations", "dispositions"].includes(key))) throw problem("UNTRUSTED_RESULT_FIELDS", "출력 Import로 승인·검증·완료 상태를 지정할 수 없습니다.");
+  addArtifacts(run, payload.artifacts || [], actor);
+  const refs = payload.evidenceRefs || [];
+  if (!Array.isArray(refs) || refs.some(id => typeof id !== "string")) throw problem("INVALID_EVIDENCE", "evidenceRefs 배열이 필요합니다.");
+  attempt.evidenceRefs = Array.from(new Set([...attempt.evidenceRefs, ...(payload.artifacts || []).map(item => item.artifactId), ...refs]));
+  if (own(payload, "output")) {
+    attempt.output = structuredClone(payload.output); attempt.outputDigest = digest(attempt.output);
+    const outputKind = contract.outputSchemaRef.includes("review-output") ? "ai_output" : "activity_output";
+    const existingOutput = attempt.evidenceRefs.some(id => run.governance.artifacts.find(item => item.artifactId === id)?.kind === outputKind && digest(getArtifactContent(run, id)) === attempt.outputDigest);
+    if (!existingOutput) addJsonArtifact(run, attempt, outputKind, attempt.output, actor);
+  }
+  if (payload.toolInvocations) {
+    if (!Array.isArray(payload.toolInvocations)) throw problem("INVALID_TOOL_RECEIPTS", "toolInvocations 배열이 필요합니다.");
+    payload.toolInvocations.forEach(invocation => {
+      const errors = validateSchema(CORE + "ToolInvocation", invocation);
+      if (errors.length) throw problem("INVALID_TOOL_RECEIPT", errors.join("\n"));
+      const index = attempt.toolInvocations.findIndex(old => old.invocationId === invocation.invocationId || old.idempotencyKey === invocation.idempotencyKey), old = attempt.toolInvocations[index];
+      if (old) {
+        if (digest(old) === digest(invocation)) return;
+        const transitions = { queued: ["running", "cancelled"], running: ["succeeded", "failed", "timeout", "cancelled"] };
+        if (!(transitions[old.status] || []).includes(invocation.status) || ["invocationId", "idempotencyKey", "attemptId", "stepId", "toolId", "adapterVersion", "executorActorId", "requestDigest"].some(key => old[key] !== invocation[key]) || digest(old.request) !== digest(invocation.request) || (old.startedAt && old.startedAt !== invocation.startedAt)) throw problem("TOOL_RECEIPT_IMMUTABLE", "종료 receipt 또는 도구 요청을 덮어쓸 수 없습니다.");
+        run.governance.auditEvents.push({ eventId: createId("audit"), at: now(), type: "tool_status_transition", actorId: actorIdOf(actor), taskId, attemptId: attempt.attemptId, details: { previous: structuredClone(old), status: invocation.status } });
+        attempt.toolInvocations[index] = structuredClone(invocation);
+      } else attempt.toolInvocations.push(structuredClone(invocation));
+    });
+  }
+  invalidateDecision(run, attempt, "출력 또는 증거 변경");
+  attempt.state = "awaiting_review"; runtime(run, taskId).execution.phase = "awaiting_review";
+  if (payload.dispositions?.length) {
+    const identity = ensureReviewer(contract, attempt, actor);
+    attempt.dispositions = payload.dispositions.map(item => ({ ...structuredClone(item), actorId: identity.actorId, roleId: identity.roleId, at: now(), identityAssurance: "demo" }));
+  }
+  return touch(run, "result_recorded", actor, taskId, attempt.attemptId, { outputDigest: attempt.outputDigest, simulation: true });
+}
+function recordDispositions(instance, taskId, dispositions, actor) {
+  const run = editable(instance, taskId), attempt = currentAttempt(run, taskId), contract = taskDefinition(run, taskId).executionContract, identity = ensureReviewer(contract, attempt, actor);
+  if (!Array.isArray(dispositions)) throw problem("INVALID_DISPOSITIONS", "사람 판정 배열이 필요합니다.");
+  const stamped = dispositions.map(item => ({ ...structuredClone(item), actorId: identity.actorId, roleId: identity.roleId, at: now(), identityAssurance: "demo" }));
+  const errors = stamped.flatMap(item => validateSchema(CORE + "Disposition", item));
+  if (errors.length) throw problem("INVALID_DISPOSITIONS", errors.join("\n"));
+  invalidateDecision(run, attempt, "사람 지적 판정 변경"); attempt.dispositions = stamped; attempt.state = "awaiting_review"; runtime(run, taskId).execution.phase = "awaiting_review";
+  addJsonArtifact(run, attempt, "review_record", { simulation: true, dispositions: stamped }, actor);
+  return touch(run, "human_dispositions_recorded", actor, taskId, attempt.attemptId);
+}
+function validateAttempt(instance, taskId, actor) {
+  const run = editable(instance, taskId), attempt = currentAttempt(run, taskId), contract = taskDefinition(run, taskId).executionContract;
+  invalidateDecision(run, attempt, "재검증"); attempt.legacyCheckSnapshot = checksSnapshot(runtime(run, taskId));
+  const subject = validationSubject(run, taskId, attempt), subjectDigest = digest(subject);
+  attempt.validationSubjectDigest = subjectDigest;
+  attempt.validations = contract.gates.map(gate => {
+    const errors = gateErrors(run, taskId, attempt, gate);
+    return { validationId: createId("validation"), gateId: gate.gateId, validator: gate.validator, validatorVersion: gate.validatorVersion, stage: gate.stage, result: errors.length ? "fail" : "pass", subjectDigest, at: now(), evaluatorActorId: actorIdOf(actor), evidenceRefs: [...attempt.evidenceRefs], reason: errors.join("; ") || "실증 검사 통과", simulation: true };
+  });
+  attempt.approvalSubject = { ...subject, validationSummaryDigest: digest(attempt.validations) }; attempt.approvalSubjectDigest = digest(attempt.approvalSubject);
+  const failed = contract.gates.some(gate => gate.required && attempt.validations.find(result => result.gateId === gate.gateId)?.result !== "pass") || integrityErrors(run, taskId, attempt).length;
+  attempt.state = failed ? "awaiting_review" : "awaiting_approval"; runtime(run, taskId).execution.phase = attempt.state;
+  return touch(run, "attempt_validated", actor, taskId, attempt.attemptId, { allRequiredPassed: !failed });
+}
+function completionChecks(run, taskId, skipApproval = false) {
+  const checks = [], add = (id, pass, reason) => checks.push({ id, result: pass ? "pass" : "fail", reason: pass ? "충족" : reason });
+  const definition = taskDefinition(run, taskId), task = runtime(run, taskId);
+  if (!definition || !task) return [{ id: "task", result: "fail", reason: "Task를 찾을 수 없습니다." }];
+  add("legacy", requiredChecks(run, taskId), "필수 Subtask와 체크리스트를 완료해 주세요.");
+  if (run.governance) add("dependencies", definition.dependencies.every(id => runtime(run, id)?.status === "completed" && runtime(run, id)?.completionToken), "선행 업무 완료가 현재 유효하지 않습니다.");
+  if (!hasExecutionContract(definition) && run.governance?.definitionRevisions.some(revision => hasExecutionContract(revision.snapshot.tasks.find(item => item.id === taskId)))) { add("contract_removed", false, "실행 중 계약 제거는 허용되지 않습니다."); return checks; }
+  if (!hasExecutionContract(definition)) return checks;
+  const errors = validateExecutionContract(definition); add("contract", !errors.length, errors.join("; "));
+  if (errors.length) return checks;
+  add("mode", run.governance?.mode === "demonstration" && run.governance?.simulation === true, "현재 단계는 demonstration 실행만 지원합니다.");
+  const attempt = getActiveAttempt(run, taskId); add("attempt", !!attempt, "입력을 확정하여 수행 회차를 시작해 주세요."); if (!attempt) return checks;
+  const contract = definition.executionContract;
+  add("attempt_state", !["rejected", "execution_failed", "cancelled", "invalidated"].includes(attempt.state) && task.execution.phase !== "stale", "반려/실패/무효화된 수행 회차입니다.");
+  const integrity = integrityErrors(run, taskId, attempt); add("integrity", !integrity.length, integrity.join("; "));
+  const basic = [...validateSchema(contract.inputSchemaRef, attempt.inputs), ...validateSchema(contract.outputSchemaRef, attempt.output), ...baselineErrors(run, taskId, attempt), ...roleErrors(contract, attempt), ...evidenceErrors(run, contract, attempt), ...toolErrors(run, contract, attempt)];
+  add("bound_result", !basic.length, basic.join("; "));
+  let expected = null;
+  try { expected = validationSubject(run, taskId, attempt); } catch (error) { add("subject", false, error.message); }
+  if (expected) {
+    const subjectDigest = digest(expected);
+    add("validation_subject", attempt.validationSubjectDigest === subjectDigest, "검증 이후 입력·결과·증거·체크 상태가 변경되었습니다. 재검증해 주세요.");
+    contract.gates.forEach(gate => {
+      const records = attempt.validations.filter(result => result.gateId === gate.gateId), freshErrors = gateErrors(run, taskId, attempt, gate);
+      if (gate.required) add(gate.gateId, records.length === 1 && records[0].result === "pass" && records[0].subjectDigest === subjectDigest && records[0].validator === gate.validator && records[0].validatorVersion === gate.validatorVersion && !freshErrors.length, freshErrors.join("; ") || "필수 검증이 없거나 현재 결과와 일치하지 않습니다.");
+    });
+    const approvalSubject = { ...expected, validationSummaryDigest: digest(attempt.validations) }, approvalDigest = digest(approvalSubject);
+    add("approval_subject", attempt.approvalSubjectDigest === approvalDigest && digest(attempt.approvalSubject) === approvalDigest, "승인 대상이 현재 근거와 일치하지 않습니다.");
+    add("check_snapshot", digest(attempt.legacyCheckSnapshot) === digest(checksSnapshot(task)), "필수 항목 상태가 승인 대상과 다릅니다.");
+    if (!skipApproval) {
+      const role = contract.approvalPolicy.requiredRoleId, identities = attempt.roleBindings.filter(binding => binding.roleId === role).map(binding => binding.actorId);
+      const decisions = attempt.approvals.filter(approval => approval.subjectDigest === approvalDigest && identities.includes(approval.actorId) && approval.roleId === role && approval.identityAssurance === "demo");
+      const latest = new Map(); decisions.forEach(approval => latest.set(approval.actorId, approval));
+      add("human_approval", [...latest.values()].filter(approval => approval.decision === "approved").length >= contract.approvalPolicy.quorum && ![...latest.values()].some(approval => approval.decision === "changes_requested"), "현재 결과에 대한 지정 인간 검토자의 승인이 필요합니다.");
+    }
+  }
+  return checks;
+}
+function evaluateCompletion(instance, taskId) {
+  try {
+    const checks = completionChecks(instance, taskId), reasons = checks.filter(check => check.result !== "pass").map(check => check.reason);
+    if (usesAiNative(instance) && instance.governance?.mode === "enforced") reasons.push("enforced 실행은 이 실증 클라이언트에서 완료할 수 없습니다.");
+    return { allowed: reasons.length === 0, reasons, checks };
+  } catch (error) { return { allowed: false, reasons: [error.message], checks: [{ id: "invalid_data", result: "fail", reason: error.message }] }; }
+}
+function decideApproval(instance, taskId, decision, actor, reason) {
+  const run = editable(instance, taskId), attempt = currentAttempt(run, taskId), contract = taskDefinition(run, taskId).executionContract, identity = ensureReviewer(contract, attempt, actor);
+  if (!["approved", "changes_requested"].includes(decision) || typeof reason !== "string" || !reason.trim()) throw problem("APPROVAL_REASON_REQUIRED", "승인/반려 결정과 사유를 입력해 주세요.");
+  if (!attempt.approvalSubjectDigest) throw problem("VALIDATION_REQUIRED", "검증 결과를 먼저 생성해 주세요.");
+  if (decision === "approved") {
+    const failures = completionChecks(run, taskId, true).filter(check => check.result !== "pass");
+    if (failures.length) throw problem("APPROVAL_BLOCKED", failures.map(check => check.reason).join("\n"));
+  }
+  const expected = { ...validationSubject(run, taskId, attempt), validationSummaryDigest: digest(attempt.validations) };
+  if (digest(expected) !== attempt.approvalSubjectDigest) throw problem("STALE_APPROVAL_SUBJECT", "검증 이후 근거가 바뀌었습니다. 재검증해 주세요.");
+  attempt.approvals.push({ approvalId: createId("approval"), stage: "completion", decision, actorId: identity.actorId, roleId: identity.roleId, at: now(), subjectDigest: attempt.approvalSubjectDigest, reason: reason.trim(), identityAssurance: "demo" });
+  if (decision === "changes_requested") {
+    attempt.state = "rejected"; attempt.finishedAt = now(); runtime(run, taskId).execution.phase = "changes_requested";
+    const targetTaskId = contract.reworkPolicy.targetTaskId || taskId;
+    run.governance.reworkRequests.push({ reworkRequestId: createId("rework"), taskId, fromAttemptId: attempt.attemptId, toAttemptId: null, targetTaskId, scope: contract.reworkPolicy.resetScope, requestedBy: identity.actorId, requestedAt: now(), reason: reason.trim(), affectedTaskIds: affectedTaskIds(run, targetTaskId), state: "requested" });
+  }
+  return touch(run, "approval_" + decision, actor, taskId, attempt.attemptId);
+}
+function publishOutputs(instance, taskId, outputs, actor) {
+  const run = editable(instance, taskId), task = runtime(run, taskId);
+  if (!["ready", "in_progress"].includes(task.status)) throw problem("RESET_REQUIRED", "완료된 산출물은 Reset 후 다시 발행해 주세요.");
+  if (hasExecutionContract(taskDefinition(run, taskId))) throw problem("OUTPUT_REQUIRES_ATTEMPT", "계약 업무의 산출물은 검증·승인 후 완료할 때 발행됩니다.");
+  const consumers = activeConsumers(run, taskId); if (consumers.length) throw problem("IMPACT_REQUIRES_DOWNSTREAM", "이미 후속 업무가 산출물을 소비했습니다. 후속 포함 Reset이 필요합니다.", { affectedTaskIds: consumers });
+  if (!outputs || typeof outputs !== "object" || Array.isArray(outputs)) throw problem("OUTPUT_OBJECT_REQUIRED", "산출물 객체가 필요합니다.");
+  canonicalJson(outputs); task.publishedOutputs = structuredClone(outputs);
+  return touch(run, "outputs_published", actor, taskId, null, { outputDigest: digest(outputs) });
+}
+function activeConsumers(run, sourceId) {
+  return run.tasks.filter(task => {
+    const attempt = getActiveAttempt(run, task.taskId);
+    return attempt && attempt.dependencyBindings.some(binding => binding.taskId === sourceId);
+  }).map(task => task.taskId);
+}
+function affectedTaskIds(run, sourceId) {
+  const result = new Set([sourceId]); let changed = true;
+  while (changed) {
+    changed = false;
+    run.definitionSnapshot.tasks.forEach(definition => {
+      const consumed = run.governance?.attempts.filter(attempt => attempt.taskId === definition.id).flatMap(attempt => attempt.dependencyBindings.map(binding => binding.taskId)) || [];
+      const oldDependencies = (run.governance?.definitionRevisions || []).flatMap(revision => revision.snapshot.tasks.filter(task => task.id === definition.id).flatMap(task => [...task.dependencies, ...(task.executionContract?.inputBindings || []).map(binding => binding.fromTaskId)]));
+      const related = [...definition.dependencies, ...(definition.executionContract?.inputBindings || []).map(binding => binding.fromTaskId), ...consumed, ...oldDependencies];
+      if (!result.has(definition.id) && related.some(id => result.has(id))) { result.add(definition.id); changed = true; }
+    });
+  }
+  return [...result];
+}
+function clearTask(task, phase) {
+  task.checklist.forEach(item => { item.checked = false; item.checkedBy = null; item.checkedAt = null; item.checkedUserId = null; item.checkedUsername = null; });
+  task.subtasks.forEach(item => { item.completed = false; item.checkedBy = null; item.checkedAt = null; item.checkedUserId = null; item.checkedUsername = null; });
+  task.status = "blocked"; task.startedAt = null; task.completedAt = null; delete task.completionToken; delete task.publishedOutputs;
+  if (task.execution) task.execution = { activeAttemptId: null, phase };
+}
+function dependencyReady(run, task) {
+  const definition = taskDefinition(run, task.taskId);
+  return definition.dependencies.every(id => runtime(run, id)?.status === "completed");
+}
+function prepareGovernedReset(instance, taskId, scope) {
+  const run = editable(instance, taskId), affected = affectedTaskIds(run, taskId), consumers = affected.filter(id => id !== taskId && (getActiveAttempt(run, id) || runtime(run, id)?.startedAt));
+  if (scope === "task" && consumers.length) throw problem("IMPACT_REQUIRES_DOWNSTREAM", "후속 업무가 이전 결과를 소비했습니다. 연결된 후속 Task 포함 Reset을 선택해 주세요.", { affectedTaskIds: affected });
+  const targets = scope === "downstream" ? affected : [taskId];
+  targets.forEach(id => {
+    const task = runtime(run, id); if (!task) return;
+    run.governance.archivedTasks.push({ taskId: id, archivedAt: now(), reason: "reset", runtime: structuredClone(task) });
+    const attempt = getActiveAttempt(run, id);
+    if (attempt && !TERMINAL.has(attempt.state)) { attempt.state = "cancelled"; attempt.finishedAt = now(); }
+    clearTask(task, "waiting_for_inputs");
+  });
+  run.tasks.forEach(task => { if (task.status !== "completed" && !getActiveAttempt(run, task.taskId)) task.status = dependencyReady(run, task) ? "ready" : "blocked"; });
+  run.status = "active"; run.completedAt = null;
+  return touch(run, "governed_task_reset", "demo:system", taskId, null, { scope, affectedTaskIds: targets });
+}
+function reconcileGovernance(instance) {
+  const run = initializeGovernance(instance);
+  if (!run.governance) return run;
+  if (run.governance.mode !== "demonstration") throw problem("ENFORCED_UNSUPPORTED", "enforced 실행의 절차는 이 클라이언트에서 수정할 수 없습니다.");
+  const previousRevision = run.governance.definitionRevisions.find(item => item.revisionId === run.governance.activeDefinitionRevisionId);
+  if (!previousRevision) throw problem("REVISION_MISSING", "이전 정의 revision을 찾을 수 없습니다.");
+  previousRevision.snapshot.tasks.forEach(old => { const current = taskDefinition(run, old.id); if (current && hasExecutionContract(old) && !hasExecutionContract(current)) throw problem("CONTRACT_REMOVAL_UNSUPPORTED", "실행 중 계약을 제거하여 검증·승인을 우회할 수 없습니다."); });
+  run.definitionSnapshot.tasks.forEach(task => { const errors = validateExecutionContract(task); if (errors.length) throw problem("INVALID_CONTRACT", errors.join("\n")); });
+  if (digest(run.definitionSnapshot) === previousRevision.definitionDigest) return run;
+  const deleted = run.tasks.filter(task => !taskDefinition(run, task.taskId));
+  deleted.forEach(task => run.governance.archivedTasks.push({ taskId: task.taskId, archivedAt: now(), reason: "definition_deleted", runtime: structuredClone(task) }));
+  const changedIds = previousRevision.snapshot.tasks.filter(old => {
+    const current = taskDefinition(run, old.id); return !current || contractDigest(old) !== contractDigest(current);
+  }).map(task => task.id);
+  const affected = new Set(changedIds.flatMap(id => affectedTaskIds(run, id)));
+  run.tasks.forEach(task => {
+    if (affected.has(task.taskId)) {
+      run.governance.archivedTasks.push({ taskId: task.taskId, archivedAt: now(), reason: "semantic_definition_change", runtime: structuredClone(task) });
+      clearTask(task, "stale");
+    }
+  });
+  appendRevision(run, changedIds.length ? "실행 의미 변경 및 관련 결과 무효화" : "화면/표시 정보 변경");
+  run.tasks = run.tasks.filter(task => taskDefinition(run, task.taskId));
+  if (changedIds.length) { run.status = "active"; run.completedAt = null; }
+  return touch(run, "definition_revised", "demo:system", null, null, { changedTaskIds: changedIds, affectedTaskIds: [...affected] });
+}
+function guardGovernedInteraction(instance, taskId) {
+  if (!usesAiNative(instance)) return;
+  const run = editable(instance, taskId), definition = taskDefinition(run, taskId);
+  if (hasExecutionContract(definition)) {
+    const attempt = currentAttempt(run, taskId);
+    const errors = [...baselineErrors(run, taskId, attempt), ...roleErrors(definition.executionContract, attempt)];
+    if (attempt.contractDigest !== contractDigest(definition) || attempt.inputDigest !== digest(attempt.inputs)) errors.push("진입 이후 계약 또는 입력이 변경되었습니다.");
+    if (errors.length) throw problem("STALE_ATTEMPT", errors.join("\n"));
+  }
+}
+function completeGovernedTask(instance, taskId) {
+  const run = editable(instance, taskId), definition = taskDefinition(run, taskId), task = runtime(run, taskId);
+  if (!["ready", "in_progress"].includes(task.status)) throw problem("TASK_NOT_READY", "현재 완료할 수 없는 업무입니다.");
+  const verdict = evaluateCompletion(run, taskId); if (!verdict.allowed) throw problem("COMPLETION_BLOCKED", verdict.reasons.join("\n"));
+  if (hasExecutionContract(definition)) {
+    const attempt = currentAttempt(run, taskId); attempt.state = "accepted"; attempt.finishedAt = now(); task.execution.phase = "accepted";
+    task.publishedOutputs = { activityResult: structuredClone(attempt.output) };
+    run.governance.reworkRequests.filter(item => item.toAttemptId === attempt.attemptId).forEach(item => { item.state = "fulfilled"; });
+  } else {
+    const needed = run.definitionSnapshot.tasks.some(other => (other.executionContract?.inputBindings || []).some(binding => binding.fromTaskId === taskId));
+    if (needed && !own(task, "publishedOutputs")) throw problem("OUTPUT_REQUIRED", "후속 입력으로 사용할 산출물을 먼저 발행해 주세요.");
+    if (!own(task, "publishedOutputs")) task.publishedOutputs = {};
+  }
+  task.completionToken = createId("completion");
+  return touch(run, "completion_authorized", "demo:system", taskId, task.execution?.activeAttemptId || null, { completionToken: task.completionToken });
+}
+
+__flowlineModules["domain/aiNativeEngine"] = { hasExecutionContract, usesAiNative, actorIdOf, contractDigest, validateExecutionContract, initializeGovernance, auditGovernedMutation, getActiveAttempt, getArtifactContent, getSuggestedInputs, beginAttempt, recordResult, recordDispositions, validateAttempt, evaluateCompletion, decideApproval, publishOutputs, affectedTaskIds, prepareGovernedReset, reconcileGovernance, guardGovernedInteraction, completeGovernedTask };
+})();
+
 // domain/workflowModel.js
 (function () {
 const { createId } = __flowlineModules["utils/id"];
+const { validateExecutionContract } = __flowlineModules["domain/aiNativeEngine"];
 
 function createWorkflow(input = {}) {
   const now = new Date().toISOString();
@@ -108,9 +2781,11 @@ function createWorkflow(input = {}) {
     description: input.description && input.description.trim() || "",
     owner: input.owner && input.owner.trim() || "",
     version: 1,
+    schemaVersion: 2,
     createdAt: now,
     updatedAt: now,
-    tasks: []
+    tasks: [],
+    ...(input.templateSource ? { templateSource: structuredClone(input.templateSource) } : {})
   };
 }
 
@@ -126,10 +2801,12 @@ function createTask(input = {}) {
     plannedEnd: input.plannedEnd || "",
     memo: input.memo || "",
     priority: input.priority || "medium",
-    dependencies: input.dependencies || [],
-    position: input.position || null,
-    subtasks: input.subtasks || [],
-    checklist: input.checklist || []
+    dependencies: structuredClone(input.dependencies || []),
+    position: structuredClone(input.position || null),
+    subtasks: structuredClone(input.subtasks || []),
+    checklist: structuredClone(input.checklist || []),
+    ...Object.fromEntries(["planning", "workProducts", "collaboration", "exceptions", "executionContract"]
+      .filter(key => Object.hasOwn(input, key)).map(key => [key, structuredClone(input[key])]))
   };
 }
 
@@ -142,37 +2819,48 @@ function createSubtask(title = "", required = true) {
 }
 
 function normalizeState(state) {
-  state.workflows.forEach(workflow => {
+  state.workflows = Array.isArray(state.workflows) ? state.workflows : [];
+  state.instances = Array.isArray(state.instances) ? state.instances : [];
+  function normalizeDefinition(workflow) {
+    workflow.tasks = Array.isArray(workflow.tasks) ? workflow.tasks : [];
+    workflow.tasks.forEach((task, index) => {
+      task.plannedStart ||= ""; task.plannedEnd ||= ""; task.memo ||= "";
+      task.priority ||= "medium";
+      if (!Array.isArray(task.subtasks)) task.subtasks = [];
+      if (!Array.isArray(task.checklist)) task.checklist = [];
+      if (!Array.isArray(task.dependencies)) task.dependencies = index ? [workflow.tasks[index - 1].id] : [];
+    });
     const levels = new Map();
+    const visiting = new Set();
     const levelOf = task => {
       if (levels.has(task.id)) return levels.get(task.id);
+      // Invalid imports must remain editable; validateWorkflow reports cycles.
+      if (visiting.has(task.id)) return 0;
+      visiting.add(task.id);
       const parents = (task.dependencies || []).map(id => workflow.tasks.find(item => item.id === id)).filter(Boolean);
       const value = parents.length ? Math.max(...parents.map(levelOf)) + 1 : 0;
+      visiting.delete(task.id);
       levels.set(task.id, value); return value;
     };
     workflow.tasks.forEach(levelOf);
     workflow.tasks.forEach((task, index) => {
-    task.plannedStart ||= ""; task.plannedEnd ||= ""; task.memo ||= "";
-    if (!task.priority) task.priority = "medium";
-    if (!task.subtasks) task.subtasks = [];
-    if (!Array.isArray(task.dependencies)) task.dependencies = index ? [workflow.tasks[index - 1].id] : [];
     if (!task.position) {
       const level = levels.get(task.id) || 0;
       const row = workflow.tasks.filter(item => levels.get(item.id) === level).indexOf(task);
       task.position = { x: 80 + level * 320, y: 90 + row * 220 };
     }
-  });});
+  });
+  }
+  state.workflows.forEach(normalizeDefinition);
   state.instances.forEach(instance => {
-    instance.definitionSnapshot.tasks.forEach((task, index) => {
-      task.plannedStart ||= ""; task.plannedEnd ||= ""; task.memo ||= "";
-    if (!task.priority) task.priority = "medium";
-      if (!task.subtasks) task.subtasks = [];
-      if (!task.position) task.position = { x: 80 + index * 320, y: 90 };
-      if (!Array.isArray(task.dependencies)) task.dependencies = index ? [instance.definitionSnapshot.tasks[index - 1].id] : [];
-    });
+    if (!instance.definitionSnapshot) return;
+    normalizeDefinition(instance.definitionSnapshot);
+    instance.tasks = Array.isArray(instance.tasks) ? instance.tasks : [];
+    instance.history = Array.isArray(instance.history) ? instance.history : [];
     instance.tasks.forEach(runTask => {
       const definition = instance.definitionSnapshot.tasks.find(task => task.id === runTask.taskId);
-      if (!runTask.subtasks) runTask.subtasks = definition.subtasks.map(item => ({ itemId: item.id, completed: false }));
+      if (!runTask.subtasks) runTask.subtasks = (definition?.subtasks || []).map(item => ({ itemId: item.id, completed: false }));
+      if (!runTask.checklist) runTask.checklist = (definition?.checklist || []).map(item => ({ itemId: item.id, checked: false }));
     });
   });
   return state;
@@ -180,26 +2868,52 @@ function normalizeState(state) {
 
 function validateWorkflow(workflow) {
   const errors = [];
-  if (!workflow.name || !workflow.name.trim()) errors.push("Workflow 이름이 필요합니다.");
-  if (!workflow.tasks.length) errors.push("최소 한 개의 Task가 필요합니다.");
+  if (!workflow || typeof workflow !== "object") return ["Workflow 정의가 필요합니다."];
+  if (typeof workflow.name !== "string" || !workflow.name.trim()) errors.push("Workflow 이름이 필요합니다.");
+  if (workflow.schemaVersion !== undefined && ![1, 2].includes(workflow.schemaVersion)) errors.push("지원하지 않는 Workflow 스키마 버전입니다. 원본 데이터를 유지한 채 실행을 중단합니다.");
+  if (!Array.isArray(workflow.tasks) || !workflow.tasks.length) return [...errors, "최소 한 개의 Task가 필요합니다."];
+  if (workflow.schemaVersion === 1 && workflow.tasks.some(task => task && Object.hasOwn(task, "executionContract"))) errors.push("AI 실행 계약을 사용하는 Workflow는 schemaVersion 2가 필요합니다.");
+  const ids = new Set();
   workflow.tasks.forEach((task, index) => {
-    if (!task.title || !task.title.trim()) errors.push(`${index + 1}번 Task 이름이 필요합니다.`);
-    if (!task.checklist.length) errors.push(`${task.title}에 체크리스트가 필요합니다.`);
+    if (!task || typeof task !== "object") { errors.push(`${index + 1}번 Task 형식이 유효하지 않습니다.`); return; }
+    if (!task.id || ids.has(task.id)) errors.push(`${index + 1}번 Task의 ID가 없거나 중복됩니다.`);
+    ids.add(task.id);
+    if (typeof task.title !== "string" || !task.title.trim()) errors.push(`${index + 1}번 Task 이름이 필요합니다.`);
+    if (!Array.isArray(task.checklist) || !task.checklist.length) errors.push(`${task.title}에 체크리스트가 필요합니다.`);
+    for (const field of ["subtasks", "checklist"]) {
+      if (!Array.isArray(task[field])) { errors.push(`${task.title}의 ${field} 형식이 유효하지 않습니다.`); continue; }
+      const itemIds = new Set();
+      for (const item of task[field]) {
+        if (!item?.id || itemIds.has(item.id)) errors.push(`${task.title}의 ${field} ID가 없거나 중복됩니다.`);
+        itemIds.add(item?.id);
+      }
+    }
+    if (!Array.isArray(task.dependencies)) errors.push(`${task.title}의 선행 Task 형식이 유효하지 않습니다.`);
+    if (task.planning?.estimatedHours !== undefined && (!Number.isFinite(task.planning.estimatedHours) || task.planning.estimatedHours < 0)) errors.push(`${task.title}의 예상 공수는 0 이상의 숫자여야 합니다.`);
+    errors.push(...validateExecutionContract(task).map(message => `${task.title}: ${message}`));
   });
-  const ids = new Set(workflow.tasks.map(task => task.id));
-  workflow.tasks.forEach(task => task.dependencies.forEach(id => {
+  workflow.tasks.filter(Boolean).forEach(task => (Array.isArray(task.dependencies) ? task.dependencies : []).forEach(id => {
     if (!ids.has(id)) errors.push(`${task.title}의 선행 Task 연결이 유효하지 않습니다.`);
   }));
+  workflow.tasks.filter(Boolean).forEach(task => {
+    const contract = task.executionContract;
+    if (!contract || typeof contract !== "object") return;
+    for (const binding of (Array.isArray(contract.inputBindings) ? contract.inputBindings : [])) {
+      if (!ids.has(binding?.fromTaskId)) errors.push(`${task.title}의 입력 바인딩 Task가 존재하지 않습니다.`);
+      else if (!(Array.isArray(task.dependencies) ? task.dependencies : []).includes(binding.fromTaskId)) errors.push(`${task.title}의 입력 바인딩 Task를 선행 Task로 연결해 주세요.`);
+    }
+    if (contract.reworkPolicy?.targetTaskId && !ids.has(contract.reworkPolicy.targetTaskId)) errors.push(`${task.title}의 재작업 대상 Task가 존재하지 않습니다.`);
+  });
   const visiting = new Set(), visited = new Set();
   function visit(id) {
     if (visiting.has(id)) return true;
     if (visited.has(id)) return false;
     visiting.add(id);
     const task = workflow.tasks.find(item => item.id === id);
-    if (task && task.dependencies.some(visit)) return true;
+    if (task && Array.isArray(task.dependencies) && task.dependencies.some(visit)) return true;
     visiting.delete(id); visited.add(id); return false;
   }
-  if (workflow.tasks.some(task => visit(task.id))) errors.push("Task 연결에 순환 관계가 있습니다. 선행 관계를 확인해 주세요.");
+  if (workflow.tasks.some(task => task && visit(task.id))) errors.push("Task 연결에 순환 관계가 있습니다. 선행 관계를 확인해 주세요.");
   return errors;
 }
 
@@ -209,18 +2923,21 @@ __flowlineModules["domain/workflowModel"] = { createWorkflow, createTask, create
 // domain/workflowEngine.js
 (function () {
 const { createId } = __flowlineModules["utils/id"];
+const { initializeGovernance, usesAiNative, validateExecutionContract, guardGovernedInteraction, completeGovernedTask, prepareGovernedReset, reconcileGovernance, auditGovernedMutation } = __flowlineModules["domain/aiNativeEngine"];
 const now = () => new Date().toISOString();
 const event = (type, message) => ({ id: createId("event"), at: now(), type, message });
 
 function startInstance(workflow, name) {
+  workflow.tasks.forEach(task => { const errors = validateExecutionContract(task); if (errors.length) throw new Error(errors.join("\n")); });
   const createdAt = now();
-  return {
+  const instance = {
     id: createId("run"), workflowId: workflow.id, workflowVersion: workflow.version,
     name: name && name.trim() || `${workflow.name} 실행`, status: "active", createdAt,
     updatedAt: createdAt, completedAt: null, definitionSnapshot: structuredClone(workflow),
     tasks: workflow.tasks.map(task => ({ taskId: task.id, status: task.dependencies.length ? "blocked" : "ready", startedAt: null, completedAt: null, subtasks: task.subtasks.map(item => ({ itemId: item.id, completed: false })), checklist: task.checklist.map(item => ({ itemId: item.id, checked: false })) })),
     history: [event("instance_started", `“${workflow.name}” 실행을 시작했습니다.`)]
   };
+  return initializeGovernance(instance);
 }
 const getTaskDefinition = (instance, taskId) => instance.definitionSnapshot.tasks.find(t => t.id === taskId);
 function requiredChecksComplete(instance, taskId) {
@@ -231,21 +2948,24 @@ function requiredChecksComplete(instance, taskId) {
   return checksDone && subtasksDone;
 }
 function startTask(instance, taskId) {
+  guardGovernedInteraction(instance, taskId);
   const next = structuredClone(instance), task = next.tasks.find(t => t.taskId === taskId);
   if (!task || task.status !== "ready") throw new Error("현재 시작할 수 없는 Task입니다.");
   task.status = "in_progress"; task.startedAt = now(); next.updatedAt = now();
-  next.history.unshift(event("task_started", `“${getTaskDefinition(next, taskId).title}” 업무를 시작했습니다.`)); return next;
+  next.history.unshift(event("task_started", `“${getTaskDefinition(next, taskId).title}” 업무를 시작했습니다.`)); return auditGovernedMutation(next, "task_started", taskId);
 }
 function toggleChecklist(instance, taskId, itemId, actor) {
+  guardGovernedInteraction(instance, taskId);
   const next = structuredClone(instance), task = next.tasks.find(t => t.taskId === taskId);
   if (!task || !["ready", "in_progress"].includes(task.status)) throw new Error("현재 체크할 수 없는 Task입니다.");
   if (task.status === "ready") { task.status = "in_progress"; task.startedAt = now(); }
   const check = task.checklist.find(c => c.itemId === itemId);
   if (!actor) throw new Error("사용자 이름을 먼저 입력해 주세요.");
   check.checked = !check.checked; check.checkedBy = check.checked ? actor.name : null; check.checkedUserId = check.checked ? actor.id : null; check.checkedAt = check.checked ? now() : null; next.updatedAt = now();
-  next.history.unshift(event("checklist_changed", actor.name + " · 체크리스트 " + (check.checked ? "체크" : "해제"))); return next;
+  next.history.unshift(event("checklist_changed", actor.name + " · 체크리스트 " + (check.checked ? "체크" : "해제"))); return auditGovernedMutation(next, "checklist_changed", taskId, actor);
 }
 function toggleSubtask(instance, taskId, itemId, actor) {
+  guardGovernedInteraction(instance, taskId);
   if (!actor) throw new Error("사용자 이름을 먼저 입력해 주세요.");
   const next = structuredClone(instance), task = next.tasks.find(t => t.taskId === taskId);
   if (!task || !["ready", "in_progress"].includes(task.status)) throw new Error("현재 수행할 수 없는 Task입니다.");
@@ -255,7 +2975,7 @@ function toggleSubtask(instance, taskId, itemId, actor) {
   subtask.checkedUserId = subtask.completed ? actor.id : null;
   subtask.checkedAt = subtask.completed ? now() : null;
   next.updatedAt = now();
-  next.history.unshift(event("subtask_changed", actor.name + " · Subtask " + (subtask.completed ? "체크" : "해제"))); return next;
+  next.history.unshift(event("subtask_changed", actor.name + " · Subtask " + (subtask.completed ? "체크" : "해제"))); return auditGovernedMutation(next, "subtask_changed", taskId, actor);
 }
 
 function unlockEligibleTasks(instance) {
@@ -267,7 +2987,7 @@ function unlockEligibleTasks(instance) {
 }
 function completeTask(instance, taskId) {
   if (!requiredChecksComplete(instance, taskId)) throw new Error("필수 체크리스트를 모두 완료해 주세요.");
-  const next = structuredClone(instance), index = next.tasks.findIndex(t => t.taskId === taskId), task = next.tasks[index];
+  const next = usesAiNative(instance) ? completeGovernedTask(instance, taskId) : structuredClone(instance), index = next.tasks.findIndex(t => t.taskId === taskId), task = next.tasks[index];
   if (!task || !["ready", "in_progress"].includes(task.status)) throw new Error("현재 완료할 수 없는 Task입니다.");
   task.status = "completed"; if (!task.startedAt) task.startedAt = now(); task.completedAt = now();
   unlockEligibleTasks(next);
@@ -292,6 +3012,7 @@ function connectedTaskIds(instance, taskId) {
 function resetTask(instance, taskId, scope = "task") {
   if (!getTaskDefinition(instance, taskId)) throw new Error("Reset할 Task를 찾을 수 없습니다.");
   if (!["task", "downstream"].includes(scope)) throw new Error("유효하지 않은 Reset 범위입니다.");
+  if (usesAiNative(instance)) return prepareGovernedReset(instance, taskId, scope);
   const next = structuredClone(instance);
   const targetIds = scope === "downstream" ? connectedTaskIds(next, taskId) : new Set([taskId]);
   next.tasks.filter(task => targetIds.has(task.taskId)).forEach(task => {
@@ -315,7 +3036,7 @@ function resetTask(instance, taskId, scope = "task") {
 }
 
 function reconcileInstanceStructure(instance, message = "실행 중 Workflow 절차를 수정했습니다.") {
-  const next = structuredClone(instance);
+  const next = usesAiNative(instance) ? reconcileGovernance(instance) : structuredClone(instance);
   const previous = new Map(next.tasks.map(task => [task.taskId, task]));
   next.tasks = next.definitionSnapshot.tasks.map(definition => {
     const current = previous.get(definition.id);
@@ -338,11 +3059,235 @@ function reconcileInstanceStructure(instance, message = "실행 중 Workflow 절
   next.completedAt = allCompleted ? (next.completedAt || now()) : null;
   next.updatedAt = now();
   next.history.unshift(event("workflow_edited", message));
-  return next;
+  return initializeGovernance(next);
 }
 const progressOf = instance => instance.tasks.length ? Math.round(instance.tasks.filter(t => t.status === "completed").length / instance.tasks.length * 100) : 0;
 
 __flowlineModules["domain/workflowEngine"] = { startInstance, getTaskDefinition, requiredChecksComplete, startTask, toggleChecklist, toggleSubtask, completeTask, resetTask, reconcileInstanceStructure, progressOf };
+})();
+
+// data/developmentTemplates.js
+(function () {
+// Read-only starting points. Creating a Workflow must clone the definition and
+// remap its internal IDs; catalog objects never become mutable application state.
+const CATALOG_VERSION = 1;
+const CATALOG_DATE = "2026-11-29T00:00:00.000Z";
+const ESTIMATE_BASIS = "작은 변경 단위 1건을 사람이 수행하는 경우의 초기 참고치입니다. 대기·승인 지연은 제외했으며, 대상 규모·위험·담당자 경험에 맞게 수정하세요. AI 절감률을 가정하지 않습니다.";
+
+const DEVELOPMENT_TEMPLATE_CATEGORIES = Object.freeze([
+  Object.freeze({ id: "all", label: "전체" }),
+  Object.freeze({ id: "requirements", label: "요구사항" }),
+  Object.freeze({ id: "design", label: "SW 설계" }),
+  Object.freeze({ id: "coding", label: "코드 개발" }),
+  Object.freeze({ id: "review", label: "동료 검토" }),
+  Object.freeze({ id: "unit-test", label: "단위시험" }),
+  Object.freeze({ id: "integration", label: "통합시험" }),
+  Object.freeze({ id: "v-model", label: "전체 V모델" })
+]);
+
+const exceptions = [
+  { condition: "입력 자료·버전·검토 범위가 불명확함", action: "실행을 보류하고 작성자가 기준선을 보완합니다.", escalateTo: "author" },
+  { condition: "검증 실패 또는 검토자가 수정 요청", action: "지적과 증거를 남기고 영향받는 업무를 재수행합니다. 이전 검토 기록은 보존합니다.", escalateTo: "reviewer" },
+  { condition: "도구 또는 AI를 사용할 수 없거나 결과가 불충분함", action: "미수행으로 기록하고 사람이 수행합니다. 필요한 검증·승인은 생략하지 않습니다.", escalateTo: "reviewer" }
+];
+
+function roleDefinitions(tier) {
+  return [
+    { roleId: "author", kind: "human", autonomyTier: null, capabilities: ["prepare_inputs", "produce_deliverables", "check_evidence", "answer_findings"] },
+    { roleId: "reviewer", kind: "human", autonomyTier: null, capabilities: ["review_deliverables", "approve_review", "request_rework"] },
+    { roleId: "aiReviewer", kind: "ai", autonomyTier: tier, capabilities: tier === "T1" ? ["read_bound_inputs", "analyze", "suggest"] : ["read_bound_inputs", "analyze", "draft_report"] },
+    { roleId: "runner", kind: "service", autonomyTier: "T3", capabilities: ["invoke_allowlisted_tools", "record_receipts", "write_evidence"] }
+  ];
+}
+
+function activityContract(task, details) {
+  const gate = (id, stage, validator, params = {}) => ({ gateId: id, stage, validator: "activity." + validator, validatorVersion: "1.0.0", required: true, params });
+  return {
+    contractVersion: "1.0.0", purpose: details.purpose, mode: "assisted",
+    inputSchemaRef: "urn:flowline:schema:activity-input:1",
+    outputSchemaRef: "urn:flowline:schema:activity-output:1",
+    inputBindings: task.dependencies.map(id => ({ inputPointer: "/context/upstream/" + id, fromTaskId: id, fromPointer: "/activityResult" })),
+    roles: roleDefinitions(details.tier || "T2"),
+    steps: [
+      { stepId: task.id + "-step-input", title: "입력 기준선 확인", kind: "human", roleId: "author", dependsOn: [], toolId: null, subtaskId: task.subtasks[0].id },
+      { stepId: task.id + "-step-draft", title: details.ai, kind: "ai", roleId: "aiReviewer", dependsOn: [task.id + "-step-input"], toolId: null, subtaskId: task.subtasks[1].id },
+      { stepId: task.id + "-step-verify", title: "사람의 내용 확인 및 증거 정리", kind: "human", roleId: "author", dependsOn: [task.id + "-step-draft"], toolId: null, subtaskId: task.subtasks[2].id },
+      { stepId: task.id + "-step-approve", title: "작성자와 다른 검토자의 승인", kind: "human", roleId: "reviewer", dependsOn: [task.id + "-step-verify"], toolId: null, subtaskId: task.subtasks[3].id }
+    ],
+    // A capability is not permission to execute. No adapter or external endpoint
+    // is selected by a template. AI drafts may be entered/imported by a person.
+    toolPolicy: { allowedTools: [], network: "none", writeScope: "evidence_only", credentialsLocation: "runner_secret_store" },
+    gates: [
+      gate("G-INPUT", "entry", "input_schema"),
+      gate("G-BASELINE", "entry", "baseline_binding"),
+      gate("G-ACTORS", "entry", "actor_capabilities"),
+      gate("G-OUTPUT", "validation", "output_schema"),
+      gate("G-TOOLS", "validation", "tool_receipts", { requiredToolIds: [] }),
+      gate("G-EVIDENCE", "exit", "evidence_integrity"),
+      gate("G-SEPARATION", "exit", "author_reviewer_separation"),
+      gate("G-ASSURANCE", "exit", "execution_assurance", { allowSimulationOnlyInMode: "demonstration" })
+    ],
+    approvalPolicy: { requiredRoleId: "reviewer", quorum: 1, distinctFromRoles: ["author"], humanOnly: true, subjectVersion: 1, allowBlockingDeviation: false },
+    reworkPolicy: { targetTaskId: task.id, resetScope: "downstream", maxAttempts: 3, onExhausted: "human_escalation" },
+    evidencePolicy: { requiredKinds: ["activity_input", "activity_output"], immutable: true, contentHash: "sha256", jsonCanonicalization: "RFC8785" },
+    traceability: { wbsId: details.wbs, requirementRefs: [] }
+  };
+}
+
+function makeTask(templateId, spec, index) {
+  const id = "catalog-" + templateId + "-" + spec.key;
+  const task = {
+    id, title: spec.title, assignee: spec.owner,
+    priority: spec.difficulty === "complex" ? "high" : "medium",
+    dependencies: (spec.after || []).map(key => "catalog-" + templateId + "-" + key),
+    entry: spec.entry, instructions: spec.instructions, exit: spec.exit,
+    plannedStart: "", plannedEnd: "", memo: "",
+    position: { x: 80 + index * 320, y: 90 },
+    subtasks: [
+      { id: id + "-sub-input", title: spec.inputStep || "입력 자료·적용 범위·버전을 확인한다", required: true },
+      { id: id + "-sub-draft", title: spec.workStep || spec.title + "의 작업 결과를 작성한다", required: true },
+      { id: id + "-sub-verify", title: spec.verifyStep || "산출물 내용과 근거를 확인하고 지적을 처리한다", required: true },
+      { id: id + "-sub-approve", title: "작성자와 다른 검토자가 산출물과 남은 제약을 확인한다", required: true }
+    ],
+    checklist: spec.checks.map((text, i) => ({ id: id + "-check-" + (i + 1), text, required: true })),
+    planning: { wbsCode: spec.wbs, difficulty: spec.difficulty, estimatedHours: spec.hours, estimateBasis: ESTIMATE_BASIS },
+    workProducts: { inputs: spec.inputs.map(name => ({ name, required: true })), outputs: spec.outputs.map(name => ({ name, required: true })) },
+    collaboration: { human: spec.human, ai: spec.ai, automation: spec.automation || "허용 도구를 연결한 뒤 형식·식별자·참조의 일관성을 검사합니다. 연결 전에는 사람이 확인합니다." },
+    exceptions: [...exceptions.map(item => ({ ...item })), ...(spec.exceptions || [])]
+  };
+  task.executionContract = activityContract(task, spec);
+  return task;
+}
+
+function makeTemplate(spec) {
+  const workflow = {
+    schemaVersion: 2, id: "catalog-" + spec.id, name: spec.name,
+    description: spec.description, owner: "프로젝트에서 지정", version: 1,
+    createdAt: CATALOG_DATE, updatedAt: CATALOG_DATE,
+    templateSource: { templateId: spec.id, templateVersion: CATALOG_VERSION, category: spec.category, name: spec.name },
+    tasks: spec.tasks.map((task, index) => makeTask(spec.id, task, index))
+  };
+  const levels = new Map();
+  const rows = new Map();
+  workflow.tasks.forEach(task => {
+    const level = task.dependencies.length ? Math.max(...task.dependencies.map(id => levels.get(id))) + 1 : 0;
+    const row = rows.get(level) || 0;
+    levels.set(task.id, level);
+    rows.set(level, row + 1);
+    task.position = { x: 80 + level * 320, y: 90 + row * 220 };
+  });
+  return {
+    id: spec.id, category: spec.category, name: spec.name, description: spec.description,
+    version: CATALOG_VERSION, focus: spec.focus,
+    assumptions: ["조직의 승인된 개발 절차·적용 규칙·책임자에 맞게 조정하는 시작 템플릿입니다.", ESTIMATE_BASIS, "사람이 내용과 최종 승인을 담당합니다. AI는 T1·T2, 도구는 허용 범위의 T3로 시작하며 T4 자동 운영을 허용하지 않습니다."],
+    workflow
+  };
+}
+
+const definitions = [
+  {
+    id: "requirements-development", category: "requirements", name: "요구사항 개발", focus: "요구를 검증 가능한 기준선으로 정리",
+    description: "범위·이해관계자부터 요구사항 분해, 추적성 검토, 기준선 승인까지 연결합니다.",
+    tasks: [
+      { key: "scope", wbs: "REQ.1", title: "개발 범위와 이해관계자 확인", owner: "요구사항 담당자", difficulty: "simple", hours: 2, tier: "T1", purpose: "이번 변경에서 충족할 목적과 책임 범위를 합의합니다.", entry: "사업·시스템 요구와 변경 요청을 열람할 수 있음", instructions: "대상 기능, 운용 환경, 이해관계자, 포함·제외 범위 및 미확정 사항을 기록합니다. 불명확한 요청은 질문으로 남깁니다.", exit: "포함·제외 범위와 확인 책임자가 검토되어 승인됨", inputs: ["상위 요구사항", "변경 요청"], outputs: ["요구사항 범위 기록", "이해관계자·미확정사항 목록"], human: "범위와 이해관계자 판단, 미확정사항 담당 지정", ai: "상위 자료에서 범위·용어·확인 질문 후보 정리", checks: ["포함·제외 범위가 구분되어 있다", "상위 자료의 버전과 미확정사항 책임자가 기록되어 있다"] },
+      { key: "elicit", after: ["scope"], wbs: "REQ.2", title: "운용 시나리오와 제약 수집", owner: "요구사항 담당자", difficulty: "moderate", hours: 6, tier: "T1", purpose: "정상·비정상 운용과 인터페이스·성능 제약을 수집합니다.", entry: "개발 범위가 승인되고 운용 자료를 확보함", instructions: "운용 시나리오, 외부 인터페이스, 성능·자원·안전 제약 및 실패 대응 요구를 수집합니다. 확인되지 않은 추정을 사실과 구분합니다.", exit: "수집 요구의 출처·불확실성과 확인 결과가 기록됨", inputs: ["요구사항 범위 기록", "운용개념·인터페이스 자료"], outputs: ["운용 시나리오 목록", "제약·질의응답 기록"], human: "운용 담당자와 요구 확인, 모순 해결", ai: "정상·예외 시나리오와 누락 가능성 후보 제안", checks: ["정상 및 실패·복구 시나리오가 포함되어 있다", "성능·자원·인터페이스 제약의 근거를 식별했다"] },
+      { key: "specify", after: ["elicit"], wbs: "REQ.3", title: "검증 가능한 SW 요구사항 작성", owner: "SW 요구사항 담당자", difficulty: "complex", hours: 8, purpose: "단일 의미와 검증 기준을 가진 식별 가능한 SW 요구사항을 작성합니다.", entry: "수집 요구와 제약에 대한 확인 자료가 있음", instructions: "요구사항을 분해하고 ID, 조건, 동작, 한계값, 검증 방법 및 상위 요구 연결을 작성합니다. 모호한 표현과 미정 값을 표시하고 해결합니다.", exit: "각 요구사항에 식별자·상위 연결·검증 방법이 있으며 작성자가 내용을 확인함", inputs: ["운용 시나리오 목록", "제약·질의응답 기록"], outputs: ["SW 요구사항 명세 초안", "요구사항 추적표"], human: "요구의 타당성, 수치·조건·검증 가능성 결정", ai: "요구사항 문장과 추적표 초안 작성", checks: ["요구사항별 ID와 상위 요구 연결이 있다", "검증 방법과 판정 가능한 기준을 지정했다", "미정 값과 모호한 표현의 처리 결과가 있다"] },
+      { key: "review", after: ["specify"], wbs: "REQ.4", title: "일관성·완전성·추적성 검토", owner: "요구사항 검토자", difficulty: "complex", hours: 4, purpose: "누락·충돌·중복과 검증 불가능한 요구를 확인합니다.", entry: "요구사항 명세 초안과 추적표가 고정됨", instructions: "상위 요구의 미할당, 용어·단위·조건의 충돌, 중복, 인터페이스 누락을 확인합니다. 지적별 조치 또는 보류 승인 근거를 남깁니다.", exit: "필수 지적이 처리되고 잔여 사항이 명시적으로 판정됨", inputs: ["SW 요구사항 명세 초안", "요구사항 추적표"], outputs: ["요구사항 검토 기록", "조치 확인 기록"], human: "실제 결함 판정, 영향 검토, 조치 수용 결정", ai: "명세 간 충돌·누락 후보와 근거 위치 제안", checks: ["모든 상위 요구의 할당 또는 제외 근거를 확인했다", "지적 후보에 사람의 판정과 조치 근거가 있다"] },
+      { key: "baseline", after: ["review"], wbs: "REQ.5", title: "요구사항 기준선 승인", owner: "요구사항 책임자", difficulty: "moderate", hours: 2, tier: "T1", purpose: "설계에서 사용할 정확한 요구사항 버전을 확정합니다.", entry: "요구사항 검토와 필수 조치가 완료됨", instructions: "승인 대상 버전과 추적표를 고정하고 변경 관리 책임·영향 확인 절차를 기록합니다. 검토 이후 변경된 항목은 재검토합니다.", exit: "검토된 요구사항 버전과 승인 증거가 기준선으로 발행됨", inputs: ["검토 완료 요구사항 명세", "요구사항 검토 기록"], outputs: ["승인된 요구사항 기준선", "기준선 승인 기록"], human: "최종 내용·변경 책임·적용 버전 승인", ai: "승인 대상과 잔여 제약 요약", checks: ["승인 대상과 검토 대상 버전이 동일하다", "기준선과 승인 증거를 설계 단계에 연결했다"] }
+    ]
+  },
+  {
+    id: "software-design", category: "design", name: "SW 설계", focus: "구조·인터페이스·상세 동작을 연결",
+    description: "요구사항 할당 이후 인터페이스와 상세 설계를 병렬로 진행하고 일관성을 검토합니다.",
+    tasks: [
+      { key: "inputs", wbs: "DES.1", title: "설계 입력과 적용 제약 확인", owner: "SW 설계자", difficulty: "simple", hours: 2, tier: "T1", purpose: "설계 기준선과 타깃 환경을 고정합니다.", entry: "승인된 요구사항과 플랫폼 자료가 있음", instructions: "적용 요구사항 버전, CPU·OS·언어·자원 제약과 기존 구조의 재사용 범위를 확인합니다.", exit: "설계 입력과 적용 범위가 확정됨", inputs: ["요구사항 기준선", "플랫폼·기존 설계 자료"], outputs: ["설계 입력 목록", "설계 제약 기록"], human: "타깃·재사용 범위와 제약 확인", ai: "입력 문서의 제약과 확인사항 추출", checks: ["타깃·언어·운영 환경 버전을 기록했다", "적용 요구사항과 제외 범위가 명확하다"] },
+      { key: "architecture", after: ["inputs"], wbs: "DES.2", title: "SW 구조와 요구사항 할당", owner: "SW 아키텍트", difficulty: "complex", hours: 8, purpose: "구성요소의 책임·경계와 요구사항 할당을 결정합니다.", entry: "설계 입력 및 제약 검토 완료", instructions: "모듈·Task·계층의 책임, 의존 관계, 데이터 흐름과 오류 격리 경계를 설계합니다. 대안을 비교하고 선택 근거를 남깁니다.", exit: "구성요소 구조 및 요구사항 할당이 검토됨", inputs: ["설계 입력 목록", "설계 제약 기록"], outputs: ["SW 구조 설계", "요구사항·구성요소 할당표"], human: "구조 선택, 타이밍·자원·분리 책임 판단", ai: "구조 대안과 할당 누락 후보 정리", checks: ["모든 적용 요구사항의 책임 요소가 있다", "모듈·Task 경계와 오류 전파 경로를 검토했다"] },
+      { key: "interfaces", after: ["architecture"], wbs: "DES.3", title: "인터페이스와 데이터 계약 설계", owner: "인터페이스 설계자", difficulty: "complex", hours: 6, purpose: "구성요소 간 데이터·호출·시간 조건을 명확히 합니다.", entry: "구조 및 요구사항 할당 검토 완료", instructions: "입출력 타입·범위·단위, 호출 순서, 시간 제한, 소유권과 오류 반환을 설계합니다. 외부 인터페이스 기준과 일치하는지 확인합니다.", exit: "내·외부 인터페이스 계약과 미해결 사항 처리 결과가 있음", inputs: ["SW 구조 설계", "외부 인터페이스 기준"], outputs: ["인터페이스 명세", "데이터·소유권 정의"], human: "범위·단위·소유권·시간 제약 결정", ai: "인터페이스 표와 불일치 후보 작성", checks: ["타입·범위·단위·오류 반환을 정의했다", "공유 데이터의 소유권과 동기화 조건을 검토했다"] },
+      { key: "detail", after: ["architecture"], wbs: "DES.4", title: "상태·알고리즘·예외 상세 설계", owner: "모듈 설계자", difficulty: "complex", hours: 8, purpose: "구현 가능한 상태 전이와 처리 절차를 정의합니다.", entry: "구조 및 요구사항 할당 검토 완료", instructions: "정상·경계·실패·복구 경로, 알고리즘, 초기화·종료 및 동시 실행 조건을 정의합니다. 인터페이스 설계의 미확정 사항을 표시합니다.", exit: "상태·처리 절차와 예외 경로를 요구사항에 연결함", inputs: ["SW 구조 설계", "요구사항·구성요소 할당표"], outputs: ["SW 상세 설계", "상태·예외 처리 정의"], human: "알고리즘·동시성·복구의 타당성 판단", ai: "상태·예외 흐름 초안 및 누락 경로 제안", checks: ["초기·종료·실패·복구 상태를 검토했다", "설계의 가정과 미확정 인터페이스를 표시했다"] },
+      { key: "consistency", after: ["interfaces", "detail"], wbs: "DES.5", title: "설계 통합 검토와 시험성 확인", owner: "설계 검토자", difficulty: "complex", hours: 4, purpose: "병렬로 작성된 설계를 일치시키고 검증 가능성을 확인합니다.", entry: "인터페이스 및 상세 설계 초안 완료", instructions: "인터페이스·상태·데이터·요구사항의 일관성을 검토하고 시험 관측점과 주입 지점을 확인합니다. 지적별 조치 증거를 남깁니다.", exit: "필수 설계 지적 처리 및 시험 방법 확인 완료", inputs: ["인터페이스 명세", "SW 상세 설계"], outputs: ["설계 검토 기록", "설계·시험 추적표"], human: "설계의 실현 가능성·검증 가능성 승인 판단", ai: "설계 간 불일치와 시험 누락 후보 제안", checks: ["인터페이스와 상세 설계의 상호 모순을 처리했다", "설계별 검증 방법과 관측점을 확인했다"] },
+      { key: "baseline", after: ["consistency"], wbs: "DES.6", title: "설계 기준선 승인", owner: "SW 설계 책임자", difficulty: "moderate", hours: 2, tier: "T1", purpose: "코드 개발에서 사용할 승인 설계를 확정합니다.", entry: "필수 검토 지적과 설계 간 미확정 사항이 해결됨", instructions: "구조·인터페이스·상세 설계와 추적표 버전을 묶어 승인하고 변경 영향 검토 대상을 지정합니다.", exit: "일치하는 설계 기준선과 승인 기록 발행", inputs: ["설계 검토 기록", "검토 완료 설계 묶음"], outputs: ["승인 설계 기준선", "설계 승인 기록"], human: "적용 버전과 잔여 제약 승인", ai: "설계 변경점과 승인 범위 요약", checks: ["설계 묶음의 버전과 추적표가 일치한다", "코드 개발에 적용할 기준선을 확인했다"] }
+    ]
+  },
+  {
+    id: "code-development", category: "coding", name: "코드 개발", focus: "구현·빌드·자체검증 증거 확보",
+    description: "승인 설계를 코드로 구현하고 빌드·자체검증을 거쳐 동료 검토 입력을 준비합니다.",
+    tasks: [
+      { key: "baseline", wbs: "CODE.1", title: "구현 범위와 빌드 환경 고정", owner: "코드 작성자", difficulty: "moderate", hours: 2, tier: "T1", purpose: "수정 대상과 재현 가능한 빌드 기준을 정합니다.", entry: "설계 기준선과 변경 요청을 확보함", instructions: "대상 모듈·언어·compiler·옵션·헤더·라이브러리 버전과 코딩 규칙 적용판을 고정합니다. 변경 영향 범위를 기록합니다.", exit: "구현·빌드 입력과 영향 범위가 검토됨", inputs: ["설계 기준선", "변경 요청·기존 코드"], outputs: ["구현 범위 기록", "빌드·규칙 설정 기준"], human: "변경 범위·타깃·규칙 적용 판단", ai: "설계 대비 수정 후보와 확인사항 정리", checks: ["컴파일러·옵션·설정·라이브러리 버전을 기록했다", "적용 코딩 규칙과 변경 영향 범위를 확인했다"] },
+      { key: "implement", after: ["baseline"], wbs: "CODE.2", title: "설계에 따른 코드 구현", owner: "코드 작성자", difficulty: "complex", hours: 12, purpose: "정상·예외 경로를 설계에 맞게 구현합니다.", entry: "구현 범위와 빌드 기준 검토 완료", instructions: "함수·자료구조·상태 전이와 오류 처리를 구현하고 요구·설계 연결을 유지합니다. AI 초안을 사용하면 작성자가 근거와 동작을 확인합니다.", exit: "구현 결과와 요구·설계 연결, 자체 확인 내용이 준비됨", inputs: ["구현 범위 기록", "승인 설계·인터페이스 명세"], outputs: ["코드 변경안", "구현·설계 대응 기록"], human: "코드 작성·수정, AI 초안 수용 여부 결정", ai: "함수·주석·자체검토 항목 초안 제안", checks: ["정상·경계·실패 처리 경로를 구현했다", "AI 제안 코드의 근거와 동작을 사람이 확인했다"] },
+      { key: "build", after: ["implement"], wbs: "CODE.3", title: "타깃 빌드와 진단 확인", owner: "코드 작성자", difficulty: "moderate", hours: 3, purpose: "고정된 환경에서 빌드 가능성과 진단 처리 상태를 확인합니다.", entry: "빌드할 코드 변경안과 설정이 고정됨", instructions: "지정된 빌드 절차를 수행하고 오류·경고·링크 결과를 기록합니다. 빌드 실패나 미수행을 성공으로 표시하지 않습니다.", exit: "빌드 결과와 각 진단의 처리 근거가 검토됨", inputs: ["코드 변경안", "빌드·규칙 설정 기준"], outputs: ["빌드 로그", "빌드 진단 처리 기록"], human: "빌드 수행 및 진단 조치 확인", ai: "진단의 원인 후보와 관련 코드 위치 요약", automation: "지정 빌드와 로그 수집을 허용된 실행기에서 수행합니다. 임의 명령·타깃 변경은 허용하지 않습니다.", checks: ["실제 수행한 빌드 구성과 결과를 기록했다", "오류·경고의 조치 또는 판단 근거가 있다"] },
+      { key: "self-check", after: ["build"], wbs: "CODE.4", title: "자체검토와 분석 지적 처리", owner: "코드 작성자", difficulty: "complex", hours: 4, purpose: "동료 검토 전에 기본 결함과 규칙 지적을 정리합니다.", entry: "타깃 빌드 결과를 확보함", instructions: "경계값·메모리·자원 해제·공유 데이터·규칙 위반을 자체 확인하고 사용한 분석기의 범위와 버전을 기록합니다. 수정 후 필요한 검사를 재수행합니다.", exit: "지적별 조치·미확인 범위 및 재검사 증거가 있음", inputs: ["코드 변경안", "빌드 로그·규칙 기준"], outputs: ["자체검토 기록", "분석 결과·조치 기록"], human: "결함 판정·조치 및 재검사", ai: "결함·규칙 위반 후보와 근거 제시", automation: "승인된 정적분석 profile의 결과와 미분석 범위를 기록합니다.", checks: ["모든 도구 지적에 처리 또는 미해결 상태가 있다", "변경 후 필요한 검사를 재수행하고 범위를 남겼다"] },
+      { key: "package", after: ["self-check"], wbs: "CODE.5", title: "동료 검토 입력 묶음 발행", owner: "코드 작성자", difficulty: "simple", hours: 2, tier: "T1", purpose: "검토자가 동일한 대상을 확인하도록 코드를 기준선으로 묶습니다.", entry: "구현·빌드·자체검토 자료가 준비됨", instructions: "코드 revision, 변경 차이, 요구·설계, 빌드 설정과 분석 결과를 묶고 미해결 항목을 명시합니다. 검토 중 변경은 새 기준선으로 처리합니다.", exit: "버전이 고정된 동료 검토 입력과 미해결 목록이 발행됨", inputs: ["검토 대상 코드", "자체검토·분석·빌드 기록"], outputs: ["동료 검토 입력 기준선", "검토 요청·미해결사항 기록"], human: "검토 대상 확정 및 결과 제공", ai: "변경 요약과 검토 안내 초안", checks: ["코드·설계·설정·결과의 버전이 일치한다", "미해결 항목과 검토 제외 범위를 숨기지 않았다"] }
+    ]
+  },
+  {
+    id: "peer-review", category: "review", name: "임베디드 C/C++ 동료 검토", focus: "사전검토·사람 판정·재검토·승인",
+    description: "정적분석과 독립 검토를 연결하고 지적 판정·수정 확인·최종 승인을 분리합니다.",
+    tasks: [
+      { key: "scope", wbs: "REV.1", title: "검토 기준선과 책임 지정", owner: "검토 주관자", difficulty: "moderate", hours: 2, tier: "T1", purpose: "검토 대상·범위·역할·판정 기준을 고정합니다.", entry: "코드·요구·설계·빌드 입력 묶음을 확보함", instructions: "파일·함수·변경 범위, compiler 설정, 규칙 적용판과 제외 범위를 확인합니다. 작성자와 다른 동료를 지정합니다.", exit: "동일 기준선과 검토 범위·책임·완료 기준이 승인됨", inputs: ["동료 검토 입력 기준선", "프로젝트 검토 규칙"], outputs: ["검토 계획·범위", "검토 기준선 manifest"], human: "검토 범위·독립성·규칙 결정", ai: "필수 입력과 검토 관점 누락 후보 정리", checks: ["코드·요구·설계·타깃 설정의 버전을 고정했다", "작성자와 검토자가 구분되고 제외 범위가 명확하다"] },
+      { key: "checks", after: ["scope"], wbs: "REV.2", title: "정적분석·경계값 사전검사", owner: "검토 수행자", difficulty: "moderate", hours: 3, purpose: "반복 가능한 검사 증거와 분석 한계를 확보합니다.", entry: "검토 기준선과 필수 검사 범위가 확정됨", instructions: "허용된 profile로 분석하고 요청·처리·미처리 파일을 비교합니다. 0·최대·초과 등 지정 경계값을 확인하고 실패·미실행을 분리합니다.", exit: "필수 검사 결과와 누락·제한이 명시됨", inputs: ["검토 기준선 manifest", "빌드·분석 설정"], outputs: ["정적분석 결과", "검토용 경계값 확인 기록"], human: "검사 수행·대상 일치·누락 판단", ai: "도구 결과의 핵심 지적과 제한 요약", automation: "허용 정적분석과 지정 경계값 검사만 수행하고 원본 로그를 보존합니다.", checks: ["요청 범위와 실제 분석 범위를 비교했다", "필수 경계값의 누락·실패·미실행을 구분했다"] },
+      { key: "inspect", after: ["scope"], wbs: "REV.3", title: "요구·설계 대비 독립 코드 검토", owner: "동료 검토자", difficulty: "complex", hours: 4, purpose: "도구만으로 판정하기 어려운 의미·동시성·오류 처리를 검토합니다.", entry: "검토 기준선과 요구·설계 근거가 있음", instructions: "파일·함수별로 요구 일치, 메모리·수명, 초기화, 상태·동시성·실패 처리를 검토합니다. AI 후보의 위치·근거·불확실성을 사람이 확인합니다.", exit: "검토 범위와 근거 있는 지적 후보가 기록됨", inputs: ["검토 기준선 manifest", "요구·설계·소유권 자료"], outputs: ["독립 검토 기록", "지적 후보 목록"], human: "독립 검토와 실제 결함 판단", ai: "코드·요구·설계 불일치 및 결함 후보 제안", checks: ["검토한 파일·함수와 미검토 범위를 기록했다", "지적 후보에 대상 위치와 근거를 연결했다"] },
+      { key: "resolve", after: ["checks", "inspect"], wbs: "REV.4", title: "지적 판정과 수정 확인", owner: "동료 검토자", difficulty: "complex", hours: 4, purpose: "모든 원본 지적의 처리 결과를 확인합니다.", entry: "사전검사와 독립 검토 지적이 준비됨", instructions: "도구·AI·사람 지적을 연결하고 결함·오탐·보류·예외를 판정합니다. 수정이 필요하면 기준선 재발행과 재검사를 요청하고 조치 근거를 확인합니다.", exit: "필수 지적이 해소되고 남은 항목의 책임·승인 근거가 있음", inputs: ["정적분석·경계값 결과", "지적 후보 목록"], outputs: ["지적 판정·조치 목록", "수정 확인·재검사 증거"], human: "결함·오탐 판정, 수정 수용 및 예외 승인 판단", ai: "중복 지적 연결과 수정 영향 후보 정리", checks: ["도구·AI·사람 원본 지적에 누락 없는 판정이 있다", "수정된 기준선의 재검사와 조치 근거를 확인했다"] },
+      { key: "approve", after: ["resolve"], wbs: "REV.5", title: "동료 검토 완료 승인", owner: "검토 책임자", difficulty: "moderate", hours: 1, tier: "T1", purpose: "정확한 코드 기준선에 대해 검토 완료를 승인합니다.", entry: "필수 검토와 지적 조치 확인 완료", instructions: "승인 대상 코드·결과·증거의 버전을 확인하고 검토 범위와 남은 제약을 승인합니다. 승인 후 변경은 기존 승인을 자동 승계하지 않습니다.", exit: "유효한 사람 승인과 검토 증거가 연결되어 후속 시험에 제공됨", inputs: ["지적 판정·조치 목록", "검토 결과·증거 묶음"], outputs: ["동료 검토 완료 기록", "승인된 코드 기준선"], human: "독립성 확인과 검토 결과 최종 승인", ai: "검토 범위·지적 처리·잔여 제약 요약", checks: ["승인 대상 코드와 검토·재검사 대상이 같다", "검토 완료가 정식 시험 완료와 혼동되지 않게 기록했다"] }
+    ]
+  },
+  {
+    id: "unit-testing", category: "unit-test", name: "단위시험", focus: "기대 결과·실행·재시험·추적성",
+    description: "단위 요구와 설계에서 시험을 도출하고 환경 준비, 실행 및 결함 재시험을 관리합니다.",
+    tasks: [
+      { key: "scope", wbs: "UT.1", title: "단위시험 범위와 기준 확인", owner: "단위시험 담당자", difficulty: "moderate", hours: 2, tier: "T1", purpose: "시험할 단위와 적용 판정 기준을 확정합니다.", entry: "동료 검토를 통과한 코드·요구·설계 기준선이 있음", instructions: "단위 경계, 대상 요구·설계, 제외 범위, 목표 커버리지와 완료 규칙을 프로젝트 기준에 따라 정합니다.", exit: "단위시험 범위와 판정 기준이 검토됨", inputs: ["승인 코드 기준선", "단위 요구·설계·시험 기준"], outputs: ["단위시험 범위·전략", "단위 요구 추적 목록"], human: "단위 경계·검증 수준·완료 기준 결정", ai: "요구별 시험 관점과 누락 후보 정리", checks: ["시험 대상과 제외 범위를 식별했다", "커버리지·통과 기준은 프로젝트 규정과 일치한다"] },
+      { key: "cases", after: ["scope"], wbs: "UT.2", title: "시험 케이스와 기대 결과 설계", owner: "시험 설계자", difficulty: "complex", hours: 4, purpose: "요구사항에 근거한 정상·경계·오류 케이스를 설계합니다.", entry: "단위시험 범위와 판정 기준 검토 완료", instructions: "입력·사전조건·실행 절차·기대 결과를 작성합니다. 기대 결과는 구현 동작의 복사로 정하지 않고 요구·설계 근거로 확인합니다.", exit: "케이스별 기대 결과와 요구 추적이 검토됨", inputs: ["단위시험 범위·전략", "단위 요구 추적 목록"], outputs: ["단위시험 케이스·절차", "기대 결과 근거"], human: "기대 결과와 결함 검출력 검토", ai: "정상·경계·오류 케이스 초안 제안", checks: ["기대 결과의 근거를 요구·설계에 연결했다", "정상·경계·오류 경로와 미적용 사유가 있다"] },
+      { key: "environment", after: ["scope"], wbs: "UT.3", title: "시험 환경과 하네스 준비", owner: "시험 환경 담당자", difficulty: "complex", hours: 4, purpose: "시험을 재현할 환경·대체요소·계측을 준비합니다.", entry: "단위시험 대상과 환경 요구가 확인됨", instructions: "타깃 또는 호스트의 차이, stub·mock·driver, 계측과 데이터 초기화 방법을 기록합니다. 환경 자체의 확인 결과를 남깁니다.", exit: "환경·하네스 버전과 적용 한계가 확인됨", inputs: ["단위시험 범위·전략", "빌드·플랫폼 설정"], outputs: ["단위시험 환경·하네스", "환경 확인 기록"], human: "환경 적합성·대체요소 한계 판단", ai: "하네스·데이터 준비 초안과 확인사항 제안", automation: "지정 환경을 초기화하고 하네스 확인 및 환경 정보를 수집합니다.", checks: ["타깃과 시험 환경의 차이·한계를 기록했다", "초기화·계측·대체요소의 동작을 확인했다"] },
+      { key: "execute", after: ["cases", "environment"], wbs: "UT.4", title: "단위시험 수행과 결과 분석", owner: "시험 수행자", difficulty: "moderate", hours: 4, purpose: "고정된 케이스와 환경으로 시험하고 결과를 판단합니다.", entry: "검토된 시험 케이스와 확인된 환경이 준비됨", instructions: "시험을 수행하고 실제값·로그·커버리지를 수집합니다. 미수행·실패·환경 오류를 구분하고 예상과 다른 결과를 결함 후보로 기록합니다.", exit: "케이스별 결과와 원본 증거 및 결함 후보가 있음", inputs: ["단위시험 케이스·절차", "단위시험 환경·하네스"], outputs: ["단위시험 원본 결과", "결함 후보·커버리지 기록"], human: "결과 판정과 실패 원인 분류", ai: "실패 패턴·로그·영향 범위 요약", automation: "승인된 시험 묶음을 실행하고 실제 결과·로그·커버리지를 수집합니다.", checks: ["모든 계획 케이스의 수행 상태를 기록했다", "실제 결과와 기대 결과를 비교하고 실패 근거를 보존했다"] },
+      { key: "retest", after: ["execute"], wbs: "UT.5", title: "결함 조치와 회귀 재시험 확인", owner: "시험·개발 담당자", difficulty: "complex", hours: 4, purpose: "수정의 적정성과 영향 범위에 대한 재검증을 확인합니다.", entry: "시험 결과 및 결함 후보가 있음", instructions: "결함 판정과 수정 기준선을 연결하고 영향에 맞게 재시험·회귀시험을 수행합니다. 결함이 없으면 해당 없음 근거와 범위 확인을 남깁니다.", exit: "필수 결함 해소와 재시험 증거 또는 해당 없음 근거가 있음", inputs: ["결함 후보·커버리지 기록", "수정 코드·변경 영향"], outputs: ["결함 조치 확인", "재시험·회귀 결과"], human: "결함·수정 영향·재시험 충분성 판단", ai: "수정 영향과 재시험 후보 정리", checks: ["결함과 수정 revision·재시험을 연결했다", "필수 커버리지와 미충족 항목의 처리 결과를 확인했다"] },
+      { key: "approve", after: ["retest"], wbs: "UT.6", title: "단위시험 결과 검토·승인", owner: "시험 책임자", difficulty: "moderate", hours: 2, tier: "T1", purpose: "통합 단계에서 사용할 단위시험 상태를 승인합니다.", entry: "시험·재시험과 필수 지적 조치 완료", instructions: "요구 추적, 결과·커버리지·미수행·잔여 결함 및 적용 기준선을 검토하여 승인합니다.", exit: "승인된 단위시험 결과와 적용 코드 기준선이 발행됨", inputs: ["단위시험·재시험 결과", "요구 추적·커버리지 기록"], outputs: ["단위시험 결과서", "단위시험 승인 기록"], human: "시험 충분성·잔여 위험·결과 승인", ai: "시험 결과서와 잔여 제약 요약 초안", checks: ["요구별 검증 결과와 모든 미수행 사유를 검토했다", "승인 대상 코드·시험·환경 버전이 일치한다"] }
+    ]
+  },
+  {
+    id: "integration-testing", category: "integration", name: "통합시험", focus: "인터페이스·운용 흐름·회귀 검증",
+    description: "통합 순서와 환경을 정하고 인터페이스·상태·운용 시나리오를 단계적으로 검증합니다.",
+    tasks: [
+      { key: "strategy", wbs: "IT.1", title: "통합 범위와 순서 결정", owner: "통합시험 책임자", difficulty: "complex", hours: 3, purpose: "통합 대상·의존 관계·단계별 진입·종료 기준을 정합니다.", entry: "설계와 단위시험 결과 기준선을 확보함", instructions: "모듈·장비·외부 연동 범위와 통합 순서, 준비 조건, 중단·복구 기준을 정의합니다. 미완료 선행 항목을 식별합니다.", exit: "통합 순서와 단계별 진입·종료 기준이 승인됨", inputs: ["SW 구조·인터페이스 설계", "단위시험 승인 결과"], outputs: ["통합시험 전략·순서", "통합 준비 조건 목록"], human: "통합 범위·위험·순서 판단", ai: "의존성·준비 누락·통합 위험 후보 정리", checks: ["통합 대상 버전과 준비 조건을 확인했다", "단계별 중단·복구와 통과 기준이 있다"] },
+      { key: "environment", after: ["strategy"], wbs: "IT.2", title: "통합 환경과 인터페이스 준비", owner: "통합 환경 담당자", difficulty: "moderate", hours: 4, purpose: "관측 가능한 통합 환경과 연동 구성을 준비합니다.", entry: "통합 전략과 준비 조건 검토 완료", instructions: "장비·시뮬레이터·네트워크·설정·계측 및 데이터 초기화를 준비합니다. 실물과 대체환경 차이, 외부 연동 제약을 기록합니다.", exit: "통합 환경 적합성과 버전·제약이 확인됨", inputs: ["통합시험 전략·순서", "인터페이스·환경 설정"], outputs: ["통합 환경 구성", "환경 점검·제약 기록"], human: "연동·계측·환경 적합성 확인", ai: "구성 점검표와 불일치 후보 정리", automation: "허용된 환경 점검과 로그 수집만 수행합니다. 외부 장비 제어는 별도 승인 범위에 따릅니다.", checks: ["연동 endpoint·버전·설정·계측을 확인했다", "대체환경의 한계와 시험 영향이 기록되어 있다"] },
+      { key: "cases", after: ["strategy"], wbs: "IT.3", title: "인터페이스·운용 시나리오 시험 설계", owner: "통합시험 설계자", difficulty: "complex", hours: 6, purpose: "요구·설계 경계를 넘는 동작과 실패 경로를 시험으로 정의합니다.", entry: "통합 전략과 인터페이스 기준이 있음", instructions: "메시지·데이터·상태·순서·시간 조건과 정상·오류·복구 시나리오를 작성합니다. 기대 결과와 판정 근거를 요구·설계에 연결합니다.", exit: "통합 케이스·기대 결과·추적표가 검토됨", inputs: ["통합시험 전략·순서", "요구·인터페이스·상태 설계"], outputs: ["통합시험 절차·케이스", "통합 요구·설계 추적표"], human: "시나리오·기대 결과·시간 기준 판단", ai: "상태·인터페이스 조합과 누락 케이스 초안", checks: ["인터페이스별 정상·오류·복구 경로를 포함했다", "케이스의 기대 결과와 요구·설계 근거를 연결했다"] },
+      { key: "execute", after: ["environment", "cases"], wbs: "IT.4", title: "단계적 통합과 시험 수행", owner: "통합시험 수행자", difficulty: "complex", hours: 8, purpose: "준비된 환경에서 단계별 연동 결과를 확인합니다.", entry: "환경 준비와 통합 시험 설계 검토 완료", instructions: "정의한 순서로 통합하고 단계별 케이스·로그·관측값을 수집합니다. 진입 조건이 충족되지 않으면 중단하고 상태를 남깁니다.", exit: "통합 단계별 결과와 결함·환경 이슈가 기록됨", inputs: ["통합 환경 구성", "통합시험 절차·케이스"], outputs: ["통합시험 원본 결과", "통합 결함·환경 이슈 목록"], human: "통합 진행·중단·결과 판정", ai: "로그 간 상관과 결함 원인 후보 요약", automation: "승인된 케이스·순서로 실행하고 시간·메시지·상태 증거를 수집합니다.", checks: ["단계별 진입 조건과 수행 결과를 확인했다", "실패·미수행·환경 이슈를 구분하고 원본 증거를 보존했다"] },
+      { key: "regression", after: ["execute"], wbs: "IT.5", title: "통합 결함 조치·회귀 확인", owner: "통합·개발 담당자", difficulty: "complex", hours: 6, purpose: "수정으로 영향을 받는 연동과 요구를 재검증합니다.", entry: "통합 결과와 결함·환경 이슈가 정리됨", instructions: "지적을 판정하고 수정 버전·환경 변경을 식별합니다. 영향받는 단위·동료 검토·통합 시험으로 재작업을 연결하여 회귀 결과를 확인합니다.", exit: "필수 지적과 회귀 확인이 완료되고 잔여 사항이 판정됨", inputs: ["통합 결함·환경 이슈 목록", "수정·환경 변경 기록"], outputs: ["통합 조치·재시험 기록", "회귀 범위·결과"], human: "수정 영향·회귀 범위·조치 수용 판단", ai: "의존성에 따른 회귀 범위 후보 정리", checks: ["수정이 미치는 단위·연동 범위를 검토했다", "수정된 동일 기준선의 회귀 결과를 확인했다"] },
+      { key: "approve", after: ["regression"], wbs: "IT.6", title: "통합시험 결과 검토·승인", owner: "통합시험 책임자", difficulty: "moderate", hours: 2, tier: "T1", purpose: "통합 검증의 범위와 적용 가능한 결과를 확정합니다.", entry: "필수 통합·회귀·지적 조치 완료", instructions: "요구 추적, 결과, 제외·미수행, 잔여 결함과 환경 한계를 종합 검토합니다. 증거와 적용 형상을 고정하여 승인합니다.", exit: "통합시험 결과와 잔여 제약이 승인된 형상에 연결됨", inputs: ["통합시험·회귀 결과", "추적표·잔여사항"], outputs: ["통합시험 결과서", "통합시험 승인 기록"], human: "통합 검증 충분성과 잔여사항 승인", ai: "결과서·추적 현황·잔여 제약 초안", checks: ["요구·설계별 검증 결과와 미수행을 검토했다", "결과서·증거·코드·환경 버전이 일치한다"] }
+    ]
+  },
+  {
+    id: "v-model-starter", category: "v-model", name: "전체 V모델 시작 세트", focus: "요구부터 검증 종합까지 7개 대표 업무",
+    description: "소규모 변경을 위한 전체 흐름입니다. 단계별 상세 템플릿으로 업무를 세분화해 확장할 수 있습니다.",
+    tasks: [
+      { key: "requirements", wbs: "SW.1", title: "SW 요구사항 개발·기준선 승인", owner: "요구사항 담당자", difficulty: "complex", hours: 8, purpose: "개발·검증이 공유할 요구 기준선을 확정합니다.", entry: "상위 요구와 변경 목적을 확인할 수 있음", instructions: "범위·운용·제약을 확인하고 검증 가능한 요구사항과 추적표를 작성합니다. 검토와 조치 후 기준선을 승인합니다.", exit: "요구사항·검증 기준·상위 추적이 승인됨", inputs: ["상위 요구사항", "변경 요청"], outputs: ["요구사항 기준선", "요구사항 추적표"], human: "요구 타당성·검증 기준·기준선 승인", ai: "요구사항·추적표 초안과 모순 후보 제안", checks: ["요구사항이 식별되고 검증 가능하다", "미확정사항과 상위 추적의 처리 근거가 있다"] },
+      { key: "design", after: ["requirements"], wbs: "SW.2", title: "SW 구조·상세 설계 승인", owner: "SW 설계자", difficulty: "complex", hours: 12, purpose: "요구를 구현·시험 가능한 구조와 상세 동작으로 변환합니다.", entry: "요구사항 기준선 승인 완료", instructions: "구조·할당·인터페이스·상태·예외와 데이터 소유권을 설계하고 일관성·시험성을 검토합니다.", exit: "요구 연결과 검토 근거를 가진 설계 기준선 승인", inputs: ["요구사항 기준선", "플랫폼·인터페이스 제약"], outputs: ["설계 기준선", "요구·설계 추적표"], human: "구조·알고리즘·자원·동시성 판단", ai: "설계 표·상태 흐름과 누락 후보 초안", checks: ["모든 요구의 설계 할당과 예외 경로를 확인했다", "인터페이스·소유권·검증 방법이 명확하다"] },
+      { key: "coding", after: ["design"], wbs: "SW.3", title: "코드 구현·빌드·자체검증", owner: "코드 작성자", difficulty: "complex", hours: 12, purpose: "승인 설계를 구현하고 재현 가능한 코드 기준선을 만듭니다.", entry: "설계 기준선 승인 및 빌드 환경 준비", instructions: "지정 언어·규칙·타깃으로 구현하고 빌드·자체검토·분석 결과를 남깁니다. 검토 대상 버전과 미해결 항목을 고정합니다.", exit: "빌드·자체검토 증거가 연결된 검토 입력 발행", inputs: ["설계 기준선", "빌드·규칙 설정"], outputs: ["코드 검토 기준선", "빌드·자체검토 기록"], human: "구현·진단 조치·코드 기준선 확정", ai: "코드·자체검토 초안과 결함 후보 제안", automation: "허용된 빌드·정적분석의 결과를 수집합니다.", checks: ["설계·코드·빌드 설정의 버전이 연결되어 있다", "오류·경고·미수행을 구분하여 기록했다"] },
+      { key: "review", after: ["coding"], wbs: "SW.4", title: "독립 동료 검토·수정 확인", owner: "동료 검토자", difficulty: "complex", hours: 5, purpose: "작성자와 다른 동료가 코드 적정성을 확인합니다.", entry: "코드 검토 기준선과 관련 증거를 확보함", instructions: "요구·설계·코드 및 분석 지적을 검토하고 결함·오탐·예외를 판정합니다. 수정 시 새 기준선과 필요한 재검토를 거쳐 승인합니다.", exit: "필수 지적 조치와 독립 사람 승인 완료", inputs: ["코드 검토 기준선", "요구·설계·분석 자료"], outputs: ["동료 검토 완료 기록", "승인 코드 기준선"], human: "독립 검토·결함 판정·최종 승인", ai: "사전검토 후보와 근거 제안", checks: ["모든 도구·AI·사람 지적에 판정이 있다", "수정 후 동일 기준선의 검토 증거를 확인했다"] },
+      { key: "unit", after: ["review"], wbs: "SW.5", title: "단위시험·결함 재시험", owner: "단위시험 담당자", difficulty: "complex", hours: 8, purpose: "단위 요구·설계에 대한 동작을 검증합니다.", entry: "동료 검토 승인 코드와 시험 기준이 있음", instructions: "요구에 근거한 시험 케이스·기대 결과와 환경을 준비하고 시험·커버리지·결함 재시험을 수행합니다.", exit: "단위시험·재시험·추적 결과 승인", inputs: ["승인 코드 기준선", "단위 요구·설계"], outputs: ["단위시험 승인 결과", "단위 요구 검증 추적표"], human: "케이스·기대 결과·결과 판정", ai: "시험 초안과 실패 원인 후보 정리", automation: "허용된 하네스·시험·계측을 수행하고 원본 결과를 기록합니다.", checks: ["정상·경계·오류 케이스와 기대 결과를 검토했다", "필수 검증·재시험·커버리지 처리 근거가 있다"] },
+      { key: "integration", after: ["unit"], wbs: "SW.6", title: "통합시험·인터페이스 검증", owner: "통합시험 담당자", difficulty: "complex", hours: 8, purpose: "구조·인터페이스·운용 시나리오의 연동을 검증합니다.", entry: "단위시험 승인 결과와 통합 환경이 준비됨", instructions: "통합 순서와 준비 조건에 따라 인터페이스·상태·오류·복구 시나리오를 검증하고 결함·회귀 결과를 기록합니다.", exit: "통합·회귀 결과와 요구·설계 추적 승인", inputs: ["단위시험 승인 결과", "구조·인터페이스 설계·통합 환경"], outputs: ["통합시험 승인 결과", "통합 요구·설계 검증 추적표"], human: "통합 준비·중단·판정·회귀 범위 판단", ai: "시나리오·로그·회귀 후보 정리", automation: "승인된 통합 케이스를 수행하고 시간·상태·메시지 증거를 수집합니다.", checks: ["환경·코드 버전과 통합 준비 조건을 확인했다", "필수 시나리오·회귀·잔여사항 처리 근거가 있다"] },
+      { key: "release-baseline", after: ["integration"], wbs: "SW.7", title: "검증 종합과 형상 기준선 승인", owner: "SW 책임자·품질 담당자", difficulty: "moderate", hours: 3, tier: "T1", purpose: "요구에서 검증까지의 증거와 최종 형상 상태를 확인합니다.", entry: "동료 검토·단위·통합시험 승인 결과가 있음", instructions: "요구·설계·코드·검토·시험의 추적과 형상 일치를 확인합니다. 미수행·잔여 결함·운용 제한을 명시하여 내부 기준선을 승인합니다. 배포는 별도 절차입니다.", exit: "검증 종합과 잔여 제약이 명시된 형상 기준선 승인", inputs: ["요구·설계·코드 기준선", "검토·시험·추적·잔여사항"], outputs: ["검증 종합 기록", "승인 형상·잔여 제약 목록"], human: "충족성·증거·잔여 제약과 형상 승인", ai: "추적 누락·버전 불일치 후보와 종합 요약", checks: ["요구부터 검증 증거까지 추적과 버전을 확인했다", "미수행·잔여 결함·운용 제한을 명시적으로 승인했다"] }
+    ]
+  }
+];
+
+function freezeDeep(value) {
+  if (value && typeof value === "object" && !Object.isFrozen(value)) {
+    Object.values(value).forEach(freezeDeep);
+    Object.freeze(value);
+  }
+  return value;
+}
+
+const catalog = freezeDeep(definitions.map(makeTemplate));
+
+function getDevelopmentTemplates() {
+  return catalog;
+}
+
+function getDevelopmentTemplate(id) {
+  return catalog.find(template => template.id === id) || null;
+}
+
+__flowlineModules["data/developmentTemplates"] = { DEVELOPMENT_TEMPLATE_CATEGORIES, getDevelopmentTemplates, getDevelopmentTemplate };
 })();
 
 // infrastructure/apiRepository.js
@@ -371,20 +3316,24 @@ class ApiRepository {
 
   save(state) {
     const snapshot = structuredClone(state);
-    if (this.mode === "local") {
-      this.saveLocal(snapshot);
-      return Promise.resolve();
+    if ((snapshot.instances || []).some(run => run.governance && (run.governance.mode !== "demonstration" || run.governance.simulation !== true))) {
+      return Promise.reject(new Error("현재 버전은 AI Native 모의 실행만 저장할 수 있습니다."));
     }
-    this.pending = this.pending.then(async () => {
+    if (this.mode === "local") {
+      try { this.saveLocal(snapshot); return Promise.resolve({ state: snapshot }); }
+      catch (error) { return Promise.reject(error); }
+    }
+    const operation = this.pending.catch(() => {}).then(async () => {
       const response = await fetch("/api/state", {
         method: "PUT", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ state: snapshot })
       });
-      if (!response.ok) { const error = await response.json(); throw new Error(error.error || "Workflow 저장에 실패했습니다."); }
-    }).catch(error => {
-      window.alert(error.message + " 변경사항이 서버에 저장되지 않았습니다. 로그인 후 새로고침해 주세요.");
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error || "Workflow 저장에 실패했습니다.");
+      return payload;
     });
-    return this.pending;
+    this.pending = operation;
+    return operation;
   }
 
   loadLocal() {
@@ -399,7 +3348,7 @@ class ApiRepository {
 
   saveLocal(state) {
     try { localStorage.setItem(LOCAL_KEY, JSON.stringify(state)); }
-    catch (error) { console.error("브라우저 저장에 실패했습니다.", error); }
+    catch { throw new Error("브라우저 저장에 실패했습니다. 저장 공간과 브라우저 설정을 확인해 주세요."); }
   }
 }
 
@@ -410,30 +3359,71 @@ __flowlineModules["infrastructure/apiRepository"] = { ApiRepository };
 (function () {
 const { createId } = __flowlineModules["utils/id"];
 const { escapeHtml } = __flowlineModules["utils/html"];
+const { evaluateCompletion } = __flowlineModules["domain/aiNativeEngine"];
+const { normalizeState } = __flowlineModules["domain/workflowModel"];
 
 const FORMAT = "flowline-workflow";
-const VERSION = 1;
+const VERSION = 2;
 const statusLabels = { blocked: "진입 대기", ready: "수행 가능", in_progress: "진행 중", completed: "완료" };
 
-function cloneWorkflowAsTemplate(source, name = source.name) {
+function cloneWorkflowAsTemplate(source, name = source?.name) {
   if (!source || !source.tasks || !Array.isArray(source.tasks)) throw new Error("유효한 Workflow 정의가 아닙니다.");
+  if (source.tasks.some(task => !task || typeof task.id !== "string") || new Set(source.tasks.map(task => task.id)).size !== source.tasks.length) throw new Error("Task ID가 없거나 중복되어 템플릿을 복제할 수 없습니다.");
+  source = normalizeState({ workflows: [structuredClone(source)], instances: [] }).workflows[0];
   const now = new Date().toISOString();
   const taskIds = new Map(source.tasks.map(task => [task.id, createId("task")]));
+  const subtaskIds = new Map(source.tasks.map(task => [task.id, new Map(task.subtasks.map(item => [item.id, createId("subtask")]))]));
+  const checkIds = new Map(source.tasks.map(task => [task.id, new Map(task.checklist.map(item => [item.id, createId("check")]))]));
+  const definition = structuredClone(source);
+  for (const field of ["governance", "attempts", "artifacts", "approvals", "publishedOutputs", "completionToken", "execution", "history"]) delete definition[field];
+  function remapContract(contract, taskId) {
+    if (!contract || typeof contract !== "object" || contract.contractVersion !== "1.0.0") return contract;
+    for (const binding of (Array.isArray(contract.inputBindings) ? contract.inputBindings : [])) {
+      if (binding.fromTaskId) binding.fromTaskId = taskIds.get(binding.fromTaskId) || binding.fromTaskId;
+      // This pointer key is the catalogue's upstream task identifier, not an arbitrary string.
+      if (typeof binding.inputPointer === "string") {
+        const parts = binding.inputPointer.split("/");
+        if (parts[1] === "context" && parts[2] === "upstream" && parts[3]) {
+          const oldId = parts[3].replace(/~1/g, "/").replace(/~0/g, "~");
+          if (taskIds.has(oldId)) parts[3] = taskIds.get(oldId).replace(/~/g, "~0").replace(/\//g, "~1");
+          binding.inputPointer = parts.join("/");
+        }
+      }
+    }
+    if (contract.reworkPolicy?.targetTaskId) contract.reworkPolicy.targetTaskId = taskIds.get(contract.reworkPolicy.targetTaskId) || contract.reworkPolicy.targetTaskId;
+    const stepIds = new Map((Array.isArray(contract.steps) ? contract.steps : []).map(step => [step.stepId, createId("step")]));
+    for (const step of (Array.isArray(contract.steps) ? contract.steps : [])) {
+      step.stepId = stepIds.get(step.stepId);
+      if (Array.isArray(step.dependsOn)) step.dependsOn = step.dependsOn.map(id => stepIds.get(id) || id);
+      if (step.subtaskId) step.subtaskId = subtaskIds.get(taskId).get(step.subtaskId) || step.subtaskId;
+      if (step.checklistItemId) step.checklistItemId = checkIds.get(taskId).get(step.checklistItemId) || step.checklistItemId;
+    }
+    for (const gate of (Array.isArray(contract.gates) ? contract.gates : [])) {
+      if (gate.taskId) gate.taskId = taskIds.get(gate.taskId) || gate.taskId;
+      if (gate.checklistItemId) gate.checklistItemId = checkIds.get(taskId).get(gate.checklistItemId) || gate.checklistItemId;
+    }
+    return contract;
+  }
   return {
-    ...structuredClone(source),
+    ...definition,
     id: createId("wf"),
-    name: name.trim() || `${source.name} 템플릿`,
+    name: String(name || "").trim() || `${source.name} 템플릿`,
     version: 1,
     createdAt: now,
     updatedAt: now,
-    tasks: source.tasks.map(task => ({
-      ...structuredClone(task),
-      id: taskIds.get(task.id),
-      dependencies: (task.dependencies || []).map(id => taskIds.get(id)).filter(Boolean),
-      position: task.position ? { ...task.position } : null,
-      subtasks: (task.subtasks || []).map(item => ({ ...structuredClone(item), id: createId("subtask") })),
-      checklist: (task.checklist || []).map(item => ({ ...structuredClone(item), id: createId("check") }))
-    }))
+    tasks: source.tasks.map(task => {
+      const copy = structuredClone(task);
+      for (const field of ["execution", "attempts", "approvals", "publishedOutputs", "completionToken", "status", "startedAt", "completedAt"]) delete copy[field];
+      if (Object.hasOwn(copy, "executionContract")) copy.executionContract = remapContract(copy.executionContract, task.id);
+      return {
+        ...copy,
+        id: taskIds.get(task.id),
+        dependencies: (task.dependencies || []).map(id => taskIds.get(id) || id),
+        position: task.position ? { ...task.position } : null,
+        subtasks: (task.subtasks || []).map(item => ({ ...structuredClone(item), id: subtaskIds.get(task.id).get(item.id) })),
+        checklist: (task.checklist || []).map(item => ({ ...structuredClone(item), id: checkIds.get(task.id).get(item.id) }))
+      };
+    })
   };
 }
 
@@ -445,9 +3435,11 @@ function parseWorkflow(text) {
   let payload;
   try { payload = JSON.parse(text); }
   catch { throw new Error("JSON 파일을 읽을 수 없습니다."); }
+  if (payload?.format === FORMAT && ![1, 2].includes(payload.version)) throw new Error("지원하지 않는 내보내기 파일 버전입니다. 원본 파일을 보관해 주세요.");
   const source = payload && payload.format === FORMAT ? payload.workflow : payload;
-  if (!source || typeof source.name !== "string" || !Array.isArray(source.tasks)) throw new Error("Flowline Workflow JSON 형식이 아닙니다.");
-  return cloneWorkflowAsTemplate(source, `${source.name} · 가져옴`);
+  if (!source || typeof source.name !== "string" || !Array.isArray(source.tasks) || source.tasks.some(task => !task || !Array.isArray(task.checklist) || !Array.isArray(task.subtasks || []) || !Array.isArray(task.dependencies || []))) throw new Error("Flowline Workflow JSON 형식이 아닙니다.");
+  const workflow = cloneWorkflowAsTemplate(source, `${source.name} · 가져옴`);
+  return normalizeState({ workflows: [workflow], instances: [] }).workflows[0];
 }
 
 function downloadText(filename, content, type = "application/json;charset=utf-8") {
@@ -466,6 +3458,16 @@ function safeFilename(value) {
   return String(value || "workflow").trim().replace(/[\\/:*?"<>|]+/g, "-").replace(/\s+/g, "_").slice(0, 80) || "workflow";
 }
 
+function governanceReport(run) {
+  if (!run.governance) return "";
+  const governance = run.governance;
+  const gates = run.definitionSnapshot.tasks.filter(task => Object.hasOwn(task, "executionContract")).map(task => {
+    const result = evaluateCompletion(run, task.id);
+    return `<li><strong>${escapeHtml(task.title)}</strong> — ${result.allowed ? "완료 조건 충족" : escapeHtml(result.reasons.map(reason => typeof reason === "string" ? reason : reason.message || reason.code).join(" / "))}</li>`;
+  }).join("");
+  return `<section class="history"><span class="eyebrow">AI NATIVE · DEMONSTRATION</span><h2>수행·검증·승인 증거</h2><p>이 실행은 모의 실행입니다. 기록은 실제 AI·도구 실행이나 운영 권한 검증을 보증하지 않습니다.</p><p>시도 ${(governance.attempts || []).length}건 · 증거 ${(governance.artifacts || []).length}건 · 정의 버전 ${(governance.definitionRevisions || []).length}건</p><ul>${gates}</ul><details><summary>전체 시도·입출력·증거·검증·승인 원장 보기</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px">${escapeHtml(JSON.stringify(governance, null, 2))}</pre></details></section>`;
+}
+
 function buildRunReport(run) {
   const workflow = run.definitionSnapshot;
   const completed = run.tasks.filter(task => task.status === "completed").length;
@@ -478,13 +3480,100 @@ function buildRunReport(run) {
     const runtimeStatus = runtime ? runtime.status : "blocked";
     const subtaskDone = item => { const value = runtime && runtime.subtasks.find(entry => entry.itemId === item.id); return value && value.completed; };
     const checklistDone = item => { const value = runtime && runtime.checklist.find(entry => entry.itemId === item.id); return value && value.checked; };
-    return `<section class="task"><header><span>${String(index + 1).padStart(2, "0")}</span><div><h2>${escapeHtml(task.title)}</h2><p>${escapeHtml(task.assignee)} · ${escapeHtml(task.priority)}</p></div><b class="status ${runtimeStatus}">${statusLabels[runtimeStatus] || "진입 대기"}</b></header><div class="etvx"><div><b>E</b><p>${escapeHtml(task.entry || "-")}</p></div><div><b>T</b><p>${escapeHtml(task.instructions || "-")}</p></div><div><b>X</b><p>${escapeHtml(task.exit || "-")}</p></div></div>${task.subtasks.length ? `<h3>Subtask <small>${subDone}/${task.subtasks.length}</small></h3><ul>${task.subtasks.map(item => `<li>${subtaskDone(item) ? "☑" : "☐"} ${escapeHtml(item.title)}${item.required ? " <em>필수</em>" : ""}</li>`).join("")}</ul>` : ""}<h3>Validation 체크리스트 <small>${checked}/${task.checklist.length}</small></h3><ul>${task.checklist.map(item => `<li>${checklistDone(item) ? "☑" : "☐"} ${escapeHtml(item.text)}${item.required ? " <em>필수</em>" : ""}</li>`).join("")}</ul></section>`;
+    return `<section class="task"><header><span>${String(index + 1).padStart(2, "0")}</span><div><h2>${escapeHtml(task.title)}</h2><p>${escapeHtml(task.assignee)} · ${escapeHtml(task.priority)}</p></div><b class="status ${escapeHtml(runtimeStatus)}">${statusLabels[runtimeStatus] || "진입 대기"}</b></header><div class="etvx"><div><b>E</b><p>${escapeHtml(task.entry || "-")}</p></div><div><b>T</b><p>${escapeHtml(task.instructions || "-")}</p></div><div><b>X</b><p>${escapeHtml(task.exit || "-")}</p></div></div>${task.subtasks.length ? `<h3>Subtask <small>${subDone}/${task.subtasks.length}</small></h3><ul>${task.subtasks.map(item => `<li>${subtaskDone(item) ? "☑" : "☐"} ${escapeHtml(item.title)}${item.required ? " <em>필수</em>" : ""}</li>`).join("")}</ul>` : ""}<h3>Validation 체크리스트 <small>${checked}/${task.checklist.length}</small></h3><ul>${task.checklist.map(item => `<li>${checklistDone(item) ? "☑" : "☐"} ${escapeHtml(item.text)}${item.required ? " <em>필수</em>" : ""}</li>`).join("")}</ul></section>`;
   }).join("");
-  const history = run.history.slice(0, 12).map(item => `<li><span>${escapeHtml(new Date(item.at).toLocaleString("ko-KR"))}</span>${escapeHtml(item.message)}</li>`).join("");
-  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escapeHtml(run.name)} · Flowline Report</title><style>body{margin:0;background:#f3f5f4;color:#17211d;font:14px/1.55 Arial,"Noto Sans KR",sans-serif}.page{max-width:900px;margin:auto;padding:40px 24px}.hero,.task,.history{background:#fff;border:1px solid #dce3df;border-radius:16px;padding:24px;margin-bottom:18px}.hero{display:grid;grid-template-columns:1fr 180px;gap:24px}.eyebrow{font-size:10px;letter-spacing:.14em;color:#1e6b50;font-weight:800}.hero h1{margin:8px 0}.hero p{color:#68746e}.progress strong{font-size:36px;color:#1e6b50}.bar{height:9px;background:#e5ebe8;border-radius:8px;overflow:hidden}.bar i{display:block;height:100%;background:#1e6b50}.task header{display:flex;align-items:center;gap:13px}.task header>span{display:grid;place-items:center;width:34px;height:34px;border-radius:9px;background:#e9f3ee;color:#1e6b50;font-weight:800}.task h2{margin:0;font-size:18px}.task header p{margin:2px 0;color:#758079;font-size:12px}.status{margin-left:auto;padding:6px 9px;border-radius:12px;background:#edf0ee;font-size:11px}.status.completed{background:#daf0e4;color:#176444}.status.in_progress{background:#fff1cf;color:#8a6410}.status.ready{background:#e8edff;color:#3c55ad}.etvx{display:grid;gap:8px;margin:18px 0}.etvx>div{display:grid;grid-template-columns:28px 1fr;gap:10px;align-items:start}.etvx b{display:grid;place-items:center;height:26px;border-radius:7px;background:#1e6b50;color:#fff}.etvx p{margin:2px 0}.task h3{margin:16px 0 6px;font-size:12px}.task h3 small{color:#758079}.task ul{list-style:none;margin:0;padding:0}.task li{padding:5px 0;border-bottom:1px solid #eef1ef}.task em{font-size:10px;color:#7356b4}.history ul{padding-left:0;list-style:none}.history li{padding:8px 0;border-bottom:1px solid #edf0ee}.history li span{display:inline-block;width:180px;color:#7b8580;font-size:11px}@media print{body{background:white}.page{max-width:none;padding:0}.task,.hero,.history{break-inside:avoid;box-shadow:none}}@media(max-width:600px){.hero{grid-template-columns:1fr}.history li span{display:block;width:auto}}</style></head><body><main class="page"><section class="hero"><div><span class="eyebrow">FLOWLINE · WORKFLOW REPORT</span><h1>${escapeHtml(run.name)}</h1><p>${escapeHtml(workflow.name)} · Version ${escapeHtml(run.workflowVersion)}<br>생성 ${escapeHtml(generatedAt)}</p></div><div class="progress"><span>전체 진행률</span><strong>${progress}%</strong><div class="bar"><i style="width:${progress}%"></i></div><p>${completed}/${run.tasks.length} Task 완료</p></div></section>${taskRows}<section class="history"><span class="eyebrow">ACTIVITY</span><h2>최근 활동</h2><ul>${history || "<li>기록 없음</li>"}</ul></section></main></body></html>`;
+  const history = (run.history || []).map(item => `<li><span>${escapeHtml(new Date(item.at).toLocaleString("ko-KR"))}</span>${escapeHtml(item.message)}</li>`).join("");
+  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escapeHtml(run.name)} · Flowline Report</title><style>body{margin:0;background:#f3f5f4;color:#17211d;font:14px/1.55 Arial,"Noto Sans KR",sans-serif}.page{max-width:900px;margin:auto;padding:40px 24px}.hero,.task,.history{background:#fff;border:1px solid #dce3df;border-radius:16px;padding:24px;margin-bottom:18px}.hero{display:grid;grid-template-columns:1fr 180px;gap:24px}.eyebrow{font-size:10px;letter-spacing:.14em;color:#1e6b50;font-weight:800}.hero h1{margin:8px 0}.hero p{color:#68746e}.progress strong{font-size:36px;color:#1e6b50}.bar{height:9px;background:#e5ebe8;border-radius:8px;overflow:hidden}.bar i{display:block;height:100%;background:#1e6b50}.task header{display:flex;align-items:center;gap:13px}.task header>span{display:grid;place-items:center;width:34px;height:34px;border-radius:9px;background:#e9f3ee;color:#1e6b50;font-weight:800}.task h2{margin:0;font-size:18px}.task header p{margin:2px 0;color:#758079;font-size:12px}.status{margin-left:auto;padding:6px 9px;border-radius:12px;background:#edf0ee;font-size:11px}.status.completed{background:#daf0e4;color:#176444}.status.in_progress{background:#fff1cf;color:#8a6410}.status.ready{background:#e8edff;color:#3c55ad}.etvx{display:grid;gap:8px;margin:18px 0}.etvx>div{display:grid;grid-template-columns:28px 1fr;gap:10px;align-items:start}.etvx b{display:grid;place-items:center;height:26px;border-radius:7px;background:#1e6b50;color:#fff}.etvx p{margin:2px 0}.task h3{margin:16px 0 6px;font-size:12px}.task h3 small{color:#758079}.task ul{list-style:none;margin:0;padding:0}.task li{padding:5px 0;border-bottom:1px solid #eef1ef}.task em{font-size:10px;color:#7356b4}.history ul{padding-left:0;list-style:none}.history li{padding:8px 0;border-bottom:1px solid #edf0ee}.history li span{display:inline-block;width:180px;color:#7b8580;font-size:11px}@media print{body{background:white}.page{max-width:none;padding:0}.task,.hero,.history{break-inside:avoid;box-shadow:none}}@media(max-width:600px){.hero{grid-template-columns:1fr}.history li span{display:block;width:auto}}</style></head><body><main class="page"><section class="hero"><div><span class="eyebrow">FLOWLINE · WORKFLOW REPORT</span><h1>${escapeHtml(run.name)}</h1><p>${escapeHtml(workflow.name)} · Version ${escapeHtml(run.workflowVersion)}<br>생성 ${escapeHtml(generatedAt)}</p></div><div class="progress"><span>전체 진행률</span><strong>${progress}%</strong><div class="bar"><i style="width:${progress}%"></i></div><p>${completed}/${run.tasks.length} Task 완료</p></div></section>${taskRows}${governanceReport(run)}<section class="history"><span class="eyebrow">ACTIVITY</span><h2>활동 기록</h2><ul>${history || "<li>기록 없음</li>"}</ul></section></main></body></html>`;
 }
 
 __flowlineModules["services/workflowTransfer"] = { cloneWorkflowAsTemplate, serializeWorkflow, parseWorkflow, downloadText, safeFilename, buildRunReport };
+})();
+
+// services/workflowStructure.js
+(function () {
+// Only the catalogue's generated generic bindings follow graph edits automatically.
+// Custom JSON pointers remain explicit; workflow validation reports broken references.
+function synchronizeGeneratedBindings(workflow) {
+  for (const task of workflow.tasks) {
+    const contract = task.executionContract;
+    if (contract?.contractVersion !== "1.0.0" || contract.inputSchemaRef !== "urn:flowline:schema:activity-input:1" || !Array.isArray(contract.inputBindings)) continue;
+    const encoded = id => id.replace(/~/g, "~0").replace(/\//g, "~1");
+    const generated = contract.inputBindings.every(binding => binding.fromPointer === "/activityResult" && binding.inputPointer === "/context/upstream/" + encoded(binding.fromTaskId));
+    if (!generated) continue;
+    contract.inputBindings = task.dependencies.map(id => ({ inputPointer: "/context/upstream/" + encoded(id), fromTaskId: id, fromPointer: "/activityResult" }));
+  }
+  return workflow;
+}
+
+function assertTaskCanBeRemoved(workflow, taskId) {
+  for (const task of workflow.tasks) {
+    if (task.id === taskId) continue;
+    const contract = task.executionContract;
+    if (contract?.reworkPolicy?.targetTaskId === taskId) throw new Error(`${task.title}의 재작업 대상입니다. 실행 계약에서 새 대상을 지정한 뒤 삭제해 주세요.`);
+    for (const binding of contract?.inputBindings || []) {
+      if (binding.fromTaskId !== taskId) continue;
+      const generated = contract.inputSchemaRef === "urn:flowline:schema:activity-input:1" && binding.fromPointer === "/activityResult" && binding.inputPointer === "/context/upstream/" + taskId.replace(/~/g, "~0").replace(/\//g, "~1");
+      if (!generated) throw new Error(`${task.title}이 이 Task의 산출물을 입력으로 사용합니다. 실행 계약의 입력 바인딩을 수정한 뒤 삭제해 주세요.`);
+    }
+  }
+}
+
+__flowlineModules["services/workflowStructure"] = { synchronizeGeneratedBindings, assertTaskCanBeRemoved };
+})();
+
+// services/demoExecution.js
+(function () {
+const { getActiveAttempt, getSuggestedInputs, recordResult } = __flowlineModules["domain/aiNativeEngine"];
+
+// Demonstration only: this module never contacts a model or executes external tools.
+function createDemoInput(instance, taskId, actor) {
+  return getSuggestedInputs(instance, taskId, actor);
+}
+
+function createDemoResult(instance, taskId, outcome = "pass") {
+  const task = instance.definitionSnapshot.tasks.find(item => item.id === taskId);
+  const attempt = getActiveAttempt(instance, taskId);
+  if (!task || !attempt) throw new Error("입력과 역할을 준비하고 수행 회차를 먼저 시작해 주세요.");
+  if ((instance.governance?.mode || "demonstration") !== "demonstration") {
+    throw new Error("모의 초안은 실증 모드에서만 생성할 수 있습니다.");
+  }
+  if (task.executionContract?.outputSchemaRef !== "urn:flowline:schema:activity-output:1") {
+    throw new Error("이 계약은 실제 수행 자료 또는 별도 모의 자료의 결과·증거 JSON을 등록해 주세요.");
+  }
+  if (!["pass", "changes_requested"].includes(outcome)) throw new Error("지원하지 않는 모의 초안 종류입니다.");
+  const needsWork = outcome === "changes_requested";
+  const products = Array.isArray(task.workProducts?.outputs) ? task.workProducts.outputs : [];
+  const names = products.length ? products.map(item => item.name) : [task.title + " 결과 초안"];
+  const evidenceRefs = Array.isArray(attempt.evidenceRefs) ? [...attempt.evidenceRefs] : [];
+  const objective = attempt.inputs?.objective || task.executionContract.purpose || task.title;
+  return {
+    output: {
+      schemaVersion: 1,
+      simulation: true,
+      summary: "[모의 초안] " + task.title + (needsWork ? " · 사람의 보완 검토가 필요한 예시" : " · 입력을 바탕으로 정리한 검토용 예시"),
+      deliverables: names.map((title, index) => ({
+        id: "demo-deliverable-" + (index + 1),
+        title: String(title),
+        content: "실증용 고정 예시입니다. 실제 AI 또는 도구를 실행하지 않았습니다.\n업무 목적: " + objective + "\n사람이 입력 자료, 판단 근거, 완료 기준을 확인하고 실제 산출물로 보완해야 합니다." + (needsWork ? "\n보완 필요: 입력 근거와 산출물의 연결을 추가 확인하세요." : ""),
+        evidenceRefs: [...evidenceRefs]
+      })),
+      limitations: [
+        "고정 규칙으로 생성한 모의 자료이며 실제 모델·외부 도구를 호출하지 않았습니다.",
+        "이 결과만으로 업무 품질이나 요구사항 충족을 입증할 수 없습니다. 사람이 검토해야 합니다."
+      ]
+    },
+    artifacts: [],
+    evidenceRefs,
+    toolInvocations: [],
+    dispositions: []
+  };
+}
+
+function runDemo(instance, taskId, actor, outcome = "pass") {
+  return recordResult(instance, taskId, createDemoResult(instance, taskId, outcome), actor);
+}
+
+__flowlineModules["services/demoExecution"] = { createDemoInput, createDemoResult, runDemo };
 })();
 
 // components/workflowMap.js
@@ -571,23 +3660,176 @@ function runCard(run){const p=progressOf(run),current=run.definitionSnapshot.tas
 __flowlineModules["components/dashboard"] = { renderDashboard };
 })();
 
+// components/templateLibrary.js
+(function () {
+const { escapeHtml } = __flowlineModules["utils/html"];
+const { DEVELOPMENT_TEMPLATE_CATEGORIES, getDevelopmentTemplates, getDevelopmentTemplate } = __flowlineModules["data/developmentTemplates"];
+
+const difficultyLabels = { simple: "단순", moderate: "보통", complex: "복잡" };
+
+function renderTemplateLibrary(ui = {}) {
+  if (!ui.templateDialogOpen) return "";
+  const templates = getDevelopmentTemplates();
+  const category = DEVELOPMENT_TEMPLATE_CATEGORIES.some(item => item.id === ui.templateCategory) ? ui.templateCategory : "all";
+  const visible = templates.filter(template => category === "all" || template.category === category);
+  const requested = getDevelopmentTemplate(ui.selectedTemplateId);
+  const selected = requested && visible.includes(requested) ? requested : visible[0];
+  return `<div class="modal-backdrop template-library-backdrop"><section class="template-library-modal" role="dialog" aria-modal="true" aria-labelledby="template-library-title" data-action="modal-panel">
+    <header class="template-library-header"><div><span class="eyebrow">DEVELOPMENT TEMPLATES</span><h2 id="template-library-title">개발 절차 템플릿</h2><p>필요한 절차를 선택하고, 프로젝트의 역할·입출력·완료 기준에 맞게 다듬으세요.</p></div><button type="button" class="icon-button" data-action="close-template-library" aria-label="템플릿 선택 닫기">×</button></header>
+    <nav class="template-library-filters" aria-label="개발 단계">${DEVELOPMENT_TEMPLATE_CATEGORIES.map(item => `<button type="button" class="template-filter ${category === item.id ? "active" : ""}" data-action="filter-development-templates" data-template-category="${escapeHtml(item.id)}" aria-pressed="${category === item.id}">${escapeHtml(item.label)}</button>`).join("")}</nav>
+    <div class="template-library-content"><div class="template-library-cards" aria-label="템플릿 목록">${visible.map(template => renderCard(template, selected)).join("")}</div>
+    <article class="template-library-preview" aria-label="선택한 템플릿 미리보기">${selected ? renderPreview(selected) : "<p>선택할 템플릿이 없습니다.</p>"}</article></div>
+    <footer class="template-library-footer"><p>선택한 절차를 새 Workflow로 만듭니다. 생성 후 업무와 예상 시간을 수정할 수 있습니다.</p><div><button type="button" class="secondary" data-action="close-template-library">닫기</button>${selected ? `<button type="button" class="primary" data-action="apply-development-template" data-template-id="${escapeHtml(selected.id)}">이 템플릿으로 시작 →</button>` : ""}</div></footer>
+  </section></div>`;
+}
+
+function renderCard(template, selected) {
+  const active = selected && selected.id === template.id;
+  const total = template.workflow.tasks.reduce((sum, task) => sum + task.planning.estimatedHours, 0);
+  return `<button type="button" class="template-library-card ${active ? "selected" : ""}" data-action="select-development-template" data-template-id="${escapeHtml(template.id)}" aria-pressed="${Boolean(active)}"><span class="template-card-category">${escapeHtml(categoryLabel(template.category))} · ${template.workflow.tasks.length}개 업무</span><strong>${escapeHtml(template.name)}</strong><span>${escapeHtml(template.focus)}</span><small>참고 작업량 ${total}인시 · 사람 검토·승인</small></button>`;
+}
+
+function renderPreview(template) {
+  const workflow = template.workflow;
+  const total = workflow.tasks.reduce((sum, task) => sum + task.planning.estimatedHours, 0);
+  return `<div class="template-preview-heading"><span class="eyebrow">${escapeHtml(categoryLabel(template.category))} · V${template.version}</span><h3>${escapeHtml(template.name)}</h3><p>${escapeHtml(template.description)}</p></div>
+    <div class="template-preview-facts"><span><strong>${workflow.tasks.length}</strong>개 업무</span><span><strong>${total}</strong>인시 참고치</span><span>작성자와 다른 사람 승인</span></div>
+    <p class="template-estimate-note">작은 변경 단위 1건의 사람 수행 기준 참고치입니다. 규모·위험·경험에 맞게 수정하세요. 대기 시간이나 AI 절감률을 반영한 일정이 아닙니다.</p>
+    <div class="template-table-scroll"><table class="template-wbs-table"><caption>업무 분해와 선행 관계</caption><thead><tr><th scope="col">WBS / 업무</th><th scope="col">선행</th><th scope="col">난이도</th><th scope="col">참고 인시</th></tr></thead><tbody>${workflow.tasks.map(task => `<tr><th scope="row"><small>${escapeHtml(task.planning.wbsCode)}</small>${escapeHtml(task.title)}</th><td>${task.dependencies.length ? task.dependencies.map(id => { const parent = workflow.tasks.find(item => item.id === id); return escapeHtml(parent ? parent.planning.wbsCode : id); }).join(", ") : "시작"}</td><td><span class="difficulty-badge ${escapeHtml(task.planning.difficulty)}">${difficultyLabels[task.planning.difficulty]}</span></td><td>${task.planning.estimatedHours}</td></tr>`).join("")}</tbody></table></div>
+    <h4>업무별 입출력과 역할</h4><div class="template-task-previews">${workflow.tasks.map(task => `<details class="template-task-detail"><summary><span>${escapeHtml(task.planning.wbsCode)}</span> ${escapeHtml(task.title)}</summary><div class="template-task-detail-body"><dl><dt>입력</dt><dd>${task.workProducts.inputs.map(item => escapeHtml(item.name)).join(" · ")}</dd><dt>산출물·증거</dt><dd>${task.workProducts.outputs.map(item => escapeHtml(item.name)).join(" · ")}</dd><dt>완료 기준</dt><dd>${escapeHtml(task.exit)}</dd></dl><table class="template-role-table"><caption>${escapeHtml(task.title)}의 역할</caption><tbody><tr><th scope="row">사람</th><td>${escapeHtml(task.collaboration.human)}</td></tr><tr><th scope="row">AI ${escapeHtml(task.executionContract.roles.find(role => role.roleId === "aiReviewer").autonomyTier)}</th><td>${escapeHtml(task.collaboration.ai)}</td></tr><tr><th scope="row">도구 T3</th><td>${escapeHtml(task.collaboration.automation)}</td></tr><tr><th scope="row">승인</th><td>작성자와 다른 검토자가 현재 산출물과 근거를 확인합니다.</td></tr></tbody></table><p class="template-exception-note">입력 부족·검증 실패·반려는 근거를 남기고 보완·재수행합니다. 필수 검증과 승인을 생략하지 않습니다.</p></div></details>`).join("")}</div>
+    <p class="template-readiness-note">AI·도구를 연결하기 전에도 사람이 입력과 결과를 기록하며 절차를 확인할 수 있습니다. AI의 분석·초안과 도구 실행 권한은 업무별로 조정합니다.</p>`;
+}
+
+function categoryLabel(id) {
+  const category = DEVELOPMENT_TEMPLATE_CATEGORIES.find(item => item.id === id);
+  return category ? category.label : id;
+}
+
+__flowlineModules["components/templateLibrary"] = { renderTemplateLibrary };
+})();
+
+// components/aiNativePanel.js
+(function () {
+const { escapeHtml, formatDate } = __flowlineModules["utils/html"];
+const { evaluateCompletion, getActiveAttempt, hasExecutionContract } = __flowlineModules["domain/aiNativeEngine"];
+
+const phaseLabels = {
+  waiting_for_inputs: "입력 준비", executing: "수행 중", awaiting_review: "사람 검토 대기",
+  awaiting_approval: "승인 대기", changes_requested: "수정 요청", execution_failed: "수행 실패",
+  accepted: "승인된 결과", stale: "재검토 필요", rejected: "수정 요청", cancelled: "취소", invalidated: "무효화"
+};
+const resultLabels = { pass: "통과", fail: "미충족", error: "오류", unknown: "미확인", skipped: "미수행" };
+const difficultyLabels = { simple: "단순", moderate: "보통", complex: "복잡" };
+const modeLabels = { manual: "사람 수행", assisted: "사람·AI 협업", conditional: "조건부 실행", automatic: "자동 실행" };
+const list = value => Array.isArray(value) ? value : [];
+const json = value => escapeHtml(JSON.stringify(value == null ? null : value, null, 2));
+const timestamp = value => {
+  if (!value) return "-";
+  try { return escapeHtml(formatDate(value)); } catch { return escapeHtml(value); }
+};
+const reasonText = value => typeof value === "string" ? value : value?.message || value?.reason || value?.code || "완료 조건을 확인해 주세요.";
+const readonly = value => value ? "disabled" : "";
+
+function renderPlanningMeta(task) {
+  const planning = task.planning || {};
+  if (!planning.wbsCode && !planning.difficulty && planning.estimatedHours == null) return "";
+  return `<div class="planning-meta" aria-label="업무 계획"><span>WBS ${escapeHtml(planning.wbsCode || "미정")}</span><span>난이도 ${escapeHtml(difficultyLabels[planning.difficulty] || planning.difficulty || "미정")}</span><span>참고 ${planning.estimatedHours == null ? "미정" : escapeHtml(planning.estimatedHours) + "인시"}</span></div>`;
+}
+
+function renderPlanningFields(task) {
+  const planning = task.planning || {};
+  return `<fieldset class="contract-fields"><legend>업무 계획</legend><div class="field-row"><label>WBS 코드<input name="planningWbsCode" value="${escapeHtml(planning.wbsCode || "")}" maxlength="80" placeholder="예: REQ.1"></label><label>난이도<select name="planningDifficulty"><option value="" ${!planning.difficulty ? "selected" : ""}>미지정</option>${Object.keys(difficultyLabels).map(key => `<option value="${key}" ${planning.difficulty === key ? "selected" : ""}>${difficultyLabels[key]}</option>`).join("")}</select></label><label>참고 작업량 (인시)<input name="planningEstimatedHours" type="number" min="0" max="100000" step="0.5" value="${planning.estimatedHours == null ? "" : escapeHtml(planning.estimatedHours)}" placeholder="시간"></label></div><small>${escapeHtml(planning.estimateBasis || "예상 시간은 계획용 참고값입니다. 업무 범위와 담당자 경험에 맞게 조정하세요.")}</small></fieldset>`;
+}
+
+function renderContractFields(task) {
+  const contract = task.executionContract;
+  const enabled = hasExecutionContract(task);
+  const modes = Object.keys(modeLabels);
+  if (contract?.mode && !modes.includes(contract.mode)) modes.push(contract.mode);
+  const roles = list(contract?.roles);
+  return `<fieldset class="contract-fields"><legend>사람·AI 실행 계약</legend><label class="mini-check"><input type="checkbox" name="contractEnabled" ${enabled ? "checked" : ""}>입출력·검증·승인 계약 사용</label><p class="ai-native-note">ETVX와 필수 체크 항목에 입력·결과 검증과 사람 승인을 함께 적용합니다. 실행 중 계약을 바꾸면 영향받는 결과는 재검토해야 합니다.</p><div class="field-row"><label>수행 방식<select name="contractMode">${modes.map(mode => `<option value="${escapeHtml(mode)}" ${(contract?.mode || "assisted") === mode ? "selected" : ""}>${escapeHtml(modeLabels[mode] || mode)}</option>`).join("")}</select></label><label>승인 역할 ID<input name="contractReviewerRole" value="${escapeHtml(contract?.approvalPolicy?.requiredRoleId || "reviewer")}" placeholder="reviewer"></label></div>${roles.length ? `<div class="contract-roles">${roles.map(role => `<span>${escapeHtml(role.roleId)} · ${escapeHtml(role.kind)}${role.autonomyTier ? " · " + escapeHtml(role.autonomyTier) : ""}</span>`).join("")}</div>` : ""}<details><summary>고급 설정 · 실행 계약 JSON</summary><label>계약 원문<textarea class="ai-native-json" name="executionContractJson" rows="14" spellcheck="false" placeholder="개발 절차 템플릿을 사용하거나 지원하는 실행 계약 JSON을 입력하세요.">${enabled ? json(contract) : ""}</textarea></label><small>지원하는 스키마·역할·도구·검증 규칙을 사용하세요. 위 수행 방식과 승인 역할 설정은 저장 시 이 JSON에도 반영됩니다.</small></details></fieldset>`;
+}
+
+function renderCollaboration(task) {
+  const roles = task.collaboration || {};
+  const products = task.workProducts || {};
+  const rows = [["사람이 하는 일", roles.human], ["AI가 돕는 일", roles.ai], ["자동 검사", roles.automation]].filter(row => row[1]);
+  if (!rows.length && !list(products.inputs).length && !list(products.outputs).length) return "";
+  return `<details class="ai-native-ledger"><summary>업무 역할과 입출력</summary>${rows.map(([title, content]) => `<p><strong>${title}</strong><br>${escapeHtml(content)}</p>`).join("")}${["inputs", "outputs"].map(key => list(products[key]).length ? `<p><strong>${key === "inputs" ? "필요한 입력" : "만들 산출물"}</strong></p><ul>${products[key].map(item => `<li>${escapeHtml(item.name)}${item.required ? " · 필수" : ""}</li>`).join("")}</ul>` : "").join("")}</details>`;
+}
+
+function renderPublishPanel(task, runtime, run, locked) {
+  const consumers = list(run.definitionSnapshot?.tasks).filter(item => list(item.executionContract?.inputBindings).some(binding => binding.fromTaskId === task.id));
+  if (!consumers.length && !runtime.publishedOutputs) return "";
+  return `<section class="ai-native-panel" data-ai-task-id="${escapeHtml(task.id)}"><h4>후속 업무에 전달할 산출물</h4><p class="ai-native-note">${consumers.length ? escapeHtml(consumers.map(item => item.title).join(", ")) + "에서 이 Task의 산출물을 입력으로 사용합니다." : "이 Task에서 공개한 산출물입니다."} 이미 소비한 내용을 바꾸려면 영향을 확인하고 재수행하세요.</p><form class="ai-native-form" data-form="publish-task-outputs" data-task-id="${escapeHtml(task.id)}"><fieldset ${readonly(locked)}><label>산출물 JSON<textarea name="outputsJson" class="ai-native-json" rows="7" spellcheck="false" required>${json(runtime.publishedOutputs || {})}</textarea></label><button type="submit" class="secondary">산출물 등록</button></fieldset></form></section>`;
+}
+
+function renderGateStatus(attempt, evaluation) {
+  const reasons = list(evaluation.reasons);
+  const validations = list(attempt?.validations);
+  return `<div class="ai-native-gates" aria-live="polite"><h4>완료 조건</h4>${evaluation.allowed ? `<p class="ai-native-success">필수 조건을 충족했습니다. Task 완료 시 다시 확인합니다.</p>` : `<ul class="ai-native-warning">${(reasons.length ? reasons : ["입력·검증·승인 상태를 확인해 주세요."]).map(reason => `<li>${escapeHtml(reasonText(reason))}</li>`).join("")}</ul>`}${validations.length ? `<details><summary>검증 결과 ${validations.length}건</summary><ul>${validations.map(item => `<li><strong>${escapeHtml(item.gateId || item.validator || "검증")}</strong> · ${escapeHtml(resultLabels[item.result] || item.result || "미확인")}<small>${escapeHtml(item.reason || item.message || "")}</small></li>`).join("")}</ul></details>` : `<small>검증 실행 후 규칙별 결과가 기록됩니다.</small>`}</div>`;
+}
+
+function renderLedger(task, run, active) {
+  const governance = run.governance || {};
+  const attempts = list(governance.attempts).filter(item => item.taskId === task.id);
+  const evidenceIds = new Set(attempts.flatMap(item => list(item.evidenceRefs)));
+  const artifacts = list(governance.artifacts).filter(item => evidenceIds.has(item.artifactId));
+  const approvals = attempts.flatMap(item => list(item.approvals).map(approval => ({ ...approval, attemptId: item.attemptId })));
+  return `<div class="ai-native-ledger"><details><summary>수행 회차 ${attempts.length}건</summary>${attempts.length ? `<ol>${attempts.map(item => `<li><strong>회차 ${escapeHtml(item.ordinal || "-")}</strong> · ${escapeHtml(phaseLabels[item.state] || item.state || "기록됨")}${item.attemptId === active?.attemptId ? " · 현재 회차" : ""}<small>${timestamp(item.startedAt)} 시작 / ${timestamp(item.finishedAt)} 종료</small><code>${escapeHtml(item.attemptId)}</code><details><summary>입력·결과·검증 근거 보기</summary><pre class="ai-native-json">${json({ inputs: item.inputs, output: item.output, roleBindings: item.roleBindings, dependencyBindings: item.dependencyBindings, toolInvocations: item.toolInvocations, dispositions: item.dispositions, entryDecision: item.entryDecision, validations: item.validations, approvalSubject: item.approvalSubject })}</pre></details></li>`).join("")}</ol>` : `<p>아직 수행 회차가 없습니다.</p>`}</details><details><summary>검증 증거 ${artifacts.length}건</summary>${artifacts.length ? `<ul>${artifacts.map(item => `<li><strong>${escapeHtml(item.artifactId)}</strong> · ${escapeHtml(item.kind || "증거")}${item.simulation ? " · 모의 자료" : ""}<small>${escapeHtml(item.mediaType || "")} · ${escapeHtml(item.sizeBytes == null ? "크기 미기록" : item.sizeBytes + " bytes")}</small><code>${escapeHtml(item.sha256 || "해시 미기록")}</code></li>`).join("")}</ul>` : `<p>결과 등록 시 증거가 연결됩니다.</p>`}</details><details><summary>승인·수정 요청 ${approvals.length}건</summary>${approvals.length ? `<ul>${approvals.map(item => `<li><strong>${item.decision === "approved" ? "승인" : item.decision === "changes_requested" ? "수정 요청" : escapeHtml(item.decision)}</strong> · ${escapeHtml(item.actorId || "주체 미기록")}<small>${timestamp(item.at)} · ${escapeHtml(item.attemptId)}</small><p>${escapeHtml(item.reason || "사유 미기록")}</p><code>${escapeHtml(item.subjectDigest || "대상 해시 미기록")}</code></li>`).join("")}</ul>` : `<p>사람의 승인 또는 수정 요청 기록이 없습니다.</p>`}</details></div>`;
+}
+
+function renderAiNativePanel(task, runtime, run, options = {}) {
+  if (!task || !runtime) return "";
+  const enforced = run.governance?.mode === "enforced";
+  const locked = options.readOnly || enforced || ["blocked", "completed"].includes(runtime.status);
+  if (!hasExecutionContract(task)) return renderPublishPanel(task, runtime, run, locked);
+  const contract = task.executionContract;
+  if (!contract || typeof contract !== "object" || Array.isArray(contract)) return `<section class="ai-native-panel"><h3>실행 계약 확인 필요</h3><p class="ai-native-warning">실행 계약의 형식이 올바르지 않습니다. 계약을 일반 업무로 자동 전환하지 않습니다. Task 설정에서 원문을 확인해 주세요.</p><pre class="ai-native-json">${json(contract)}</pre></section>`;
+  const attempt = getActiveAttempt(run, task.id);
+  let evaluation;
+  try { evaluation = evaluateCompletion(run, task.id); }
+  catch (error) { evaluation = { allowed: false, reasons: [error.message || "완료 조건을 해석할 수 없습니다."] }; }
+  const demo = (run.governance?.mode || "demonstration") === "demonstration";
+  const generic = contract.outputSchemaRef === "urn:flowline:schema:activity-output:1";
+  const terminal = attempt && ["rejected", "accepted", "execution_failed", "cancelled", "invalidated"].includes(attempt.state);
+  const canBegin = !attempt;
+  const canWork = !locked && attempt && !terminal;
+  const reviewer = list(attempt?.roleBindings).find(item => item.roleId === contract.approvalPolicy?.requiredRoleId);
+  const phase = runtime.execution?.phase || "waiting_for_inputs";
+  const beginForm = canBegin && !options.readOnly ? `<form class="ai-native-form" data-form="ai-begin-attempt" data-task-id="${escapeHtml(task.id)}"><fieldset ${readonly(locked)}><h4>1. 입력과 역할 준비</h4><div class="field-row"><label>작성자 이름<input name="authorName" maxlength="80" placeholder="비우면 현재 사용자"></label><label>검토자 이름<input name="reviewerName" maxlength="80" placeholder="작성자와 다른 검토자" required></label></div><label>입력 JSON<textarea class="ai-native-json" name="inputsJson" rows="8" spellcheck="false" required>${json(attempt?.inputs || {})}</textarea></label><details><summary>입력 증거 JSON · 선택</summary><label>입력 자료와 실제 내용<textarea class="ai-native-json" name="artifactsJson" rows="7" spellcheck="false">[]</textarea></label><small>입력이 참조하는 소스·요구사항·설계 자료가 있다면 artifactId, kind, mediaType, version, content를 포함한 배열로 등록하세요. 모의 입력은 빈 배열을 사용할 수 있습니다.</small></details><div class="ai-native-actions"><button type="button" class="secondary" data-action="ai-fill-demo-inputs" data-task-id="${escapeHtml(task.id)}">모의 입력 채우기</button><button type="submit" class="primary">${attempt ? "새 회차 시작" : "수행 회차 시작"}</button></div><small>현재 계약과 선행 산출물을 확인한 뒤 회차를 시작합니다. 검토자는 승인할 때 이 패널의 모의 역할 전환에서 배정된 검토자 이름을 지정하세요.</small></fieldset></form>` : "";
+  const executionForm = attempt && !options.readOnly ? `<section class="ai-native-form"><h4>2. 결과 작성과 검증</h4><div class="ai-native-actions"><button type="button" class="secondary" data-action="ai-run-demo" data-task-id="${escapeHtml(task.id)}" data-outcome="pass" ${readonly(!canWork || !demo || !generic)}>모의 AI 초안 생성</button><button type="button" class="secondary" data-action="ai-validate" data-task-id="${escapeHtml(task.id)}" ${readonly(!canWork || !attempt.output)}>검증 실행</button></div><p class="ai-native-note">${generic ? "모의 초안은 고정 규칙으로 만든 예시입니다. 실제 AI·외부 도구 호출은 수행하지 않습니다." : "이 계약은 아래에서 결과와 증거 JSON을 등록하세요. 분석기 실행을 대신 수행하지 않습니다."}</p><details><summary>JSON 결과 직접 등록</summary><form data-form="ai-register-result" data-task-id="${escapeHtml(task.id)}"><fieldset ${readonly(!canWork)}><label>결과·증거 JSON<textarea class="ai-native-json" name="resultJson" rows="10" spellcheck="false" required placeholder="output, artifacts, evidenceRefs, toolInvocations를 포함한 JSON">${json(attempt.output ? { output: attempt.output } : {})}</textarea></label><button class="secondary" type="submit">결과 등록</button></fieldset></form></details>${!generic || list(attempt.dispositions).length ? `<details><summary>사람의 지적 판정</summary><form data-form="ai-dispositions" data-task-id="${escapeHtml(task.id)}"><fieldset ${readonly(!canWork || !attempt.output)}><label>판정 목록 JSON<textarea class="ai-native-json" name="dispositionsJson" rows="8" spellcheck="false" required>${json(attempt.dispositions || [])}</textarea></label><small>배정된 검토자만 판정할 수 있습니다. 작성자·시각은 현재 사용자와 명령 처리 시점으로 기록됩니다.</small><button class="secondary" type="submit">사람 판정 등록</button></fieldset></form></details>` : ""}</section>` : "";
+  const approvalForm = attempt && !options.readOnly ? `<form class="ai-native-form" data-form="ai-approval" data-task-id="${escapeHtml(task.id)}"><fieldset ${readonly(!canWork || !attempt.output)}><h4>3. 사람 검토와 결정</h4><p class="ai-native-note">배정된 승인 역할: ${escapeHtml(contract.approvalPolicy?.requiredRoleId || "미정")}${reviewer ? " · " + escapeHtml(reviewer.actorId) : ""}. 표시 이름 기반 결정은 실증용이며 검증된 운영 승인이 아닙니다.</p><label>검토 결정<select name="decision" required><option value="" selected disabled>결정을 선택해 주세요</option><option value="approved">승인</option><option value="changes_requested">수정 요청</option></select></label><label>판정 근거<textarea name="reason" rows="3" maxlength="4000" required placeholder="확인한 근거 또는 수정이 필요한 내용을 입력하세요."></textarea></label><button type="submit" class="primary">사람 결정 기록</button><small>필수 검증과 기존 체크 항목까지 충족해야 Task를 완료할 수 있습니다.</small></fieldset></form>` : "";
+  return `<section class="ai-native-panel" data-ai-task-id="${escapeHtml(task.id)}"><div class="ai-native-head"><h3>사람·AI 업무 수행</h3><span class="ai-native-state">${escapeHtml(phaseLabels[phase] || phase)}</span></div><div class="ai-native-badges"><span>${demo ? "실증 모드 · 실제 AI 미연결" : "운영 정책 대상"}</span><span>${escapeHtml(modeLabels[contract.mode] || contract.mode || "수행 방식 미정")}</span><span>회차 ${escapeHtml(attempt?.ordinal || 0)}</span></div>${!options.readOnly ? `<div class="ai-native-actor"><span>모의 수행자 <strong>${escapeHtml(options.actorName || "현재 사용자")}</strong></span><button type="button" class="text-button" data-action="switch-demo-actor">모의 역할 전환</button></div>` : ""}<p class="ai-native-note">${escapeHtml(contract.purpose || "입력과 결과, 검증 근거, 사람 결정을 연결합니다.")}</p>${renderCollaboration(task)}${enforced ? `<p class="ai-native-warning">이 버전은 실증 모드만 수행합니다. 운영 승인은 서버 권한과 명령 검증 구현이 필요합니다.</p>` : ""}${terminal && runtime.status !== "completed" ? `<p class="ai-native-warning">종료된 회차는 이력에 보존됩니다. Task 재수행 · Reset 후 새 입력으로 시작하세요.</p>` : ""}${locked && runtime.status === "blocked" ? `<p class="ai-native-warning">선행 업무가 완료되고 결과가 유효해지면 시작할 수 있습니다.</p>` : ""}${beginForm}${executionForm}${approvalForm}${renderGateStatus(attempt, evaluation)}${renderLedger(task, run, attempt)}</section>`;
+}
+
+__flowlineModules["components/aiNativePanel"] = { renderPlanningMeta, renderPlanningFields, renderContractFields, renderAiNativePanel };
+})();
+
 // components/workflowEditor.js
 (function () {
 const { escapeHtml, taskSchedule } = __flowlineModules["utils/html"];
 const { workflowMap } = __flowlineModules["components/workflowMap"];
+const { renderPlanningFields, renderPlanningMeta, renderContractFields } = __flowlineModules["components/aiNativePanel"];
 
 function renderWorkflowEditor(state,ui){
  const wf=state.workflows.find(w=>w.id===state.selectedWorkflowId)||state.workflows[0];
- if(!wf)return `<section class="page workflow-page"><div class="empty"><strong>Workflow가 없습니다</strong><button class="primary" data-action="new-workflow">새 Workflow</button></div></section>`;
+ if(!wf)return `<section class="page workflow-page"><div class="empty"><strong>Workflow가 없습니다</strong><button class="primary" data-action="open-template-library">개발업무 템플릿 선택</button><button class="secondary" data-action="new-workflow">새 Workflow</button></div></section>`;
  const task=wf.tasks.find(t=>t.id===ui.selectedTaskId)||wf.tasks[0];
  const editing=wf.tasks.find(t=>t.id===ui.editingTaskId);
- return `<section class="page workflow-page"><div class="toolbar"><label>Workflow<select data-action="select-workflow">${state.workflows.map(w=>`<option value="${w.id}" ${w.id===wf.id?"selected":""}>${escapeHtml(w.name)}</option>`).join("")}</select></label><div class="toolbar-actions"><button class="secondary" data-action="import-workflow">⇩ Import</button><input class="visually-hidden" type="file" data-workflow-import accept="application/json,.json"><button class="secondary" data-action="export-workflow" data-workflow-id="${wf.id}">⇧ Export</button><button class="secondary" data-action="new-workflow">+ 새 Workflow</button><button class="primary" data-action="start-run" data-workflow-id="${wf.id}">▶ 실행 시작</button></div></div><div class="workspace canvas-workspace"><div class="canvas-panel"><div class="canvas-head"><div><span class="eyebrow">VERSION ${wf.version}</span><h2>${escapeHtml(wf.name)}</h2><p>${escapeHtml(wf.description||"설명을 입력해 주세요.")}</p><small class="drag-hint">Task를 자유롭게 드래그하세요. 화살표를 클릭하면 양 끝점을 바꿀 수 있고, Task 더블클릭 시 설정이 열립니다.</small></div><button class="icon-button danger" data-action="delete-workflow" data-workflow-id="${wf.id}">×</button></div>${workflowMap(wf,null,task&&task.id,ui.expandedTaskIds,ui.mapZoom,ui.selectedConnection)}<button class="add-task" data-action="add-task" data-workflow-id="${wf.id}">＋ Task 추가</button></div><aside class="detail-panel workflow-side">${workflowForm(wf)}${task?`<div class="selected-task-summary"><span class="eyebrow">SELECTED TASK</span><strong>${escapeHtml(task.title)}</strong><p>${escapeHtml(task.assignee)} · ${escapeHtml(task.priority)}</p><button class="secondary full" data-action="open-task-settings" data-task-id="${task.id}">Task 설정 열기</button></div>`:""}</aside></div>${editing?`<div class="modal-backdrop"><section class="task-modal" role="dialog" aria-modal="true" aria-label="Task 설정" data-action="modal-panel">${taskForm(editing,wf,true)}</section></div>`:""}</section>`;
+ return `<section class="page workflow-page"><div class="toolbar"><label>Workflow<select data-action="select-workflow">${state.workflows.map(w=>`<option value="${escapeHtml(w.id)}" ${w.id===wf.id?"selected":""}>${escapeHtml(w.name)}</option>`).join("")}</select></label><div class="toolbar-actions"><button class="secondary" data-action="open-template-library">▤ 개발업무 템플릿</button><button class="secondary" data-action="import-workflow">⇩ Import</button><input class="visually-hidden" type="file" data-workflow-import accept="application/json,.json"><button class="secondary" data-action="export-workflow" data-workflow-id="${escapeHtml(wf.id)}">⇧ Export</button><button class="secondary" data-action="new-workflow">+ 새 Workflow</button><button class="primary" data-action="start-run" data-workflow-id="${escapeHtml(wf.id)}">▶ 실행 시작</button></div></div><div class="workspace canvas-workspace"><div class="canvas-panel"><div class="canvas-head"><div><span class="eyebrow">VERSION ${escapeHtml(wf.version)}</span><h2>${escapeHtml(wf.name)}</h2>${workflowEstimate(wf)}<p>${escapeHtml(wf.description||"설명을 입력해 주세요.")}</p><small class="drag-hint">Task를 자유롭게 드래그하세요. 화살표를 클릭하면 양 끝점을 바꿀 수 있고, Task 더블클릭 시 설정이 열립니다.</small></div><button class="icon-button danger" data-action="delete-workflow" data-workflow-id="${escapeHtml(wf.id)}">×</button></div>${workflowMap(wf,null,task&&task.id,ui.expandedTaskIds,ui.mapZoom,ui.selectedConnection)}<button class="add-task" data-action="add-task" data-workflow-id="${escapeHtml(wf.id)}">＋ Task 추가</button></div><aside class="detail-panel workflow-side">${workflowForm(wf)}${task?`<div class="selected-task-summary"><span class="eyebrow">SELECTED TASK</span><strong>${escapeHtml(task.title)}</strong><p>${escapeHtml(task.assignee)} · ${escapeHtml(task.priority)}</p>${renderPlanningMeta(task)}<button class="secondary full" data-action="open-task-settings" data-task-id="${escapeHtml(task.id)}">Task 설정 열기</button></div>`:""}</aside></div>${editing?`<div class="modal-backdrop"><section class="task-modal" role="dialog" aria-modal="true" aria-label="Task 설정" data-action="modal-panel">${taskForm(editing,wf,true)}</section></div>`:""}</section>`;
 }
 
-function workflowForm(w){return `<div class="panel-title"><span class="eyebrow">WORKFLOW INFO</span><h3>기본 정보</h3></div><form data-form="workflow" data-workflow-id="${w.id}"><label>이름<input name="name" value="${escapeHtml(w.name)}" required></label><label>설명<textarea name="description">${escapeHtml(w.description)}</textarea></label><label>Owner<input name="owner" value="${escapeHtml(w.owner)}"></label><button class="primary full">저장</button></form>`;}
-function itemsEditor(items,t,kind,scope){const sub=kind==="subtask";return `<div class="check-editor">${items.map(i=>`<div data-sort-row data-item-id="${i.id}" data-task-id="${t.id}" data-kind="${kind}" data-scope="${scope}"><span class="item-drag-handle" draggable="true" title="드래그하여 순서 변경" aria-label="드래그하여 순서 변경">⠿</span><input name="${sub?"subtask_text":"check_text"}_${i.id}" value="${escapeHtml(sub?i.title:i.text)}"><label class="mini-check"><input type="checkbox" name="${sub?"subtask_required":"check_required"}_${i.id}" ${i.required?"checked":""}>필수</label><button type="button" data-action="delete-${kind}" data-scope="${scope}" data-task-id="${t.id}" data-item-id="${i.id}">×</button></div>`).join("")}<button type="button" class="text-button" data-action="add-${kind}" data-scope="${scope}" data-task-id="${t.id}">+ ${sub?"Subtask":"체크 항목"}</button></div>`;}
+function workflowEstimate(workflow) {
+ const estimated = workflow.tasks.filter(task => typeof task.planning?.estimatedHours === "number" && Number.isFinite(task.planning.estimatedHours) && task.planning.estimatedHours >= 0);
+ const total = estimated.reduce((sum, task) => sum + task.planning.estimatedHours, 0);
+ return `<div class="planning-meta"><span>${workflow.tasks.length}개 업무</span><span>참고 작업량 ${total.toLocaleString("ko-KR", { maximumFractionDigits: 2 })}인시</span><span>미산정 ${workflow.tasks.length - estimated.length}개</span></div><small class="ai-native-note">인시는 사람 수행 기준의 작업량 참고값이며, 일정이나 AI 절감 시간의 추정값이 아닙니다.</small>`;
+}
 
-function taskForm(t,wf,modal=false,scope="definition"){const others=wf.tasks.filter(x=>t.dependencies.includes(x.id)),run=scope==="run";return `<div class="panel-title"><div><span class="eyebrow">${run?"RUN WORKFLOW":"ETVX TASK"}</span><h3>${escapeHtml(t.title)}${escapeHtml(taskSchedule(t))}</h3></div><div class="panel-actions">${modal?`<button class="icon-button" data-action="close-task-settings" type="button">×</button>`:""}<button class="icon-button danger" data-action="delete-task" data-scope="${scope}" data-task-id="${t.id}" type="button">⌫</button></div></div>${run?`<p class="run-edit-notice">이 변경은 현재 실행 건에만 반영되며 원본 Workflow 정의는 유지됩니다.</p>`:""}<form data-form="task" data-scope="${scope}" data-task-id="${t.id}"><label>Task 이름<input name="title" value="${escapeHtml(t.title)}" required></label><div class="field-row"><label>담당자 / 역할<input name="assignee" value="${escapeHtml(t.assignee)}"></label><label>우선순위<select name="priority"><option value="low" ${t.priority==="low"?"selected":""}>낮음</option><option value="medium" ${t.priority==="medium"?"selected":""}>보통</option><option value="high" ${t.priority==="high"?"selected":""}>높음</option><option value="critical" ${t.priority==="critical"?"selected":""}>긴급</option></select></label></div><div class="field-row schedule-fields"><label>예정 시작일<input type="date" name="plannedStart" value="${escapeHtml(t.plannedStart || "")}"></label><label>예정 종료일<input type="date" name="plannedEnd" value="${escapeHtml(t.plannedEnd || "")}"></label></div><label>Task 메모<textarea name="memo">${escapeHtml(t.memo || "")}</textarea></label><fieldset class="dependency-editor"><legend>선행 Task · 모두 완료되면 실행</legend>${others.length?others.map(x=>`<label><input type="checkbox" name="dependencies" value="${x.id}" ${t.dependencies.includes(x.id)?"checked":""}>${escapeHtml(x.title)}</label>`).join(""):`<small>연결된 선행 Task가 없습니다.</small>`}<p>체크를 해제하면 선행 연결이 제거됩니다. 새 연결은 캔버스에서 추가하세요.</p></fieldset><label class="etvx"><b>E</b><span>Entry · 진입 기준</span><textarea name="entry">${escapeHtml(t.entry)}</textarea></label><label class="etvx"><b>T</b><span>Task · 수행 내용</span><textarea name="instructions">${escapeHtml(t.instructions)}</textarea></label><div class="etvx subtask-section"><b>S</b><span>Subtask · 세부 수행 업무</span>${itemsEditor(t.subtasks,t,"subtask",scope)}</div><div class="etvx"><b>V</b><span>Validation · 체크리스트</span>${itemsEditor(t.checklist,t,"check",scope)}</div><label class="etvx"><b>X</b><span>Exit · 완료 기준</span><textarea name="exit">${escapeHtml(t.exit)}</textarea></label><button class="primary full">${run?"현재 실행 건에 반영":"변경사항 저장"}</button></form>`;}
+function workflowForm(w){return `<div class="panel-title"><span class="eyebrow">WORKFLOW INFO</span><h3>기본 정보</h3></div><form data-form="workflow" data-workflow-id="${escapeHtml(w.id)}"><label>이름<input name="name" value="${escapeHtml(w.name)}" required></label><label>설명<textarea name="description">${escapeHtml(w.description)}</textarea></label><label>Owner<input name="owner" value="${escapeHtml(w.owner)}"></label><button class="primary full">저장</button></form>`;}
+function itemsEditor(items,t,kind,scope){const sub=kind==="subtask";return `<div class="check-editor">${items.map(i=>`<div data-sort-row data-item-id="${escapeHtml(i.id)}" data-task-id="${escapeHtml(t.id)}" data-kind="${kind}" data-scope="${scope}"><span class="item-drag-handle" draggable="true" title="드래그하여 순서 변경" aria-label="드래그하여 순서 변경">⠿</span><input name="${sub?"subtask_text":"check_text"}_${escapeHtml(i.id)}" value="${escapeHtml(sub?i.title:i.text)}"><label class="mini-check"><input type="checkbox" name="${sub?"subtask_required":"check_required"}_${escapeHtml(i.id)}" ${i.required?"checked":""}>필수</label><button type="button" data-action="delete-${kind}" data-scope="${scope}" data-task-id="${escapeHtml(t.id)}" data-item-id="${escapeHtml(i.id)}">×</button></div>`).join("")}<button type="button" class="text-button" data-action="add-${kind}" data-scope="${scope}" data-task-id="${escapeHtml(t.id)}">+ ${sub?"Subtask":"체크 항목"}</button></div>`;}
+
+function taskForm(t,wf,modal=false,scope="definition"){const others=wf.tasks.filter(x=>t.dependencies.includes(x.id)),run=scope==="run";return `<div class="panel-title"><div><span class="eyebrow">${run?"RUN WORKFLOW":"ETVX TASK"}</span><h3>${escapeHtml(t.title)}${escapeHtml(taskSchedule(t))}</h3></div><div class="panel-actions">${modal?`<button class="icon-button" data-action="close-task-settings" type="button">×</button>`:""}<button class="icon-button danger" data-action="delete-task" data-scope="${scope}" data-task-id="${escapeHtml(t.id)}" type="button">⌫</button></div></div>${run?`<p class="run-edit-notice">이 변경은 현재 실행 건에만 반영됩니다. 실행 계약·필수 검증·의존성이 바뀌면 관련 결과의 재검토가 필요할 수 있습니다.</p>`:""}<form data-form="task" data-scope="${scope}" data-task-id="${escapeHtml(t.id)}"><label>Task 이름<input name="title" value="${escapeHtml(t.title)}" required></label><div class="field-row"><label>담당자 / 역할<input name="assignee" value="${escapeHtml(t.assignee)}"></label><label>우선순위<select name="priority"><option value="low" ${t.priority==="low"?"selected":""}>낮음</option><option value="medium" ${t.priority==="medium"?"selected":""}>보통</option><option value="high" ${t.priority==="high"?"selected":""}>높음</option><option value="critical" ${t.priority==="critical"?"selected":""}>긴급</option></select></label></div><div class="field-row schedule-fields"><label>예정 시작일<input type="date" name="plannedStart" value="${escapeHtml(t.plannedStart || "")}"></label><label>예정 종료일<input type="date" name="plannedEnd" value="${escapeHtml(t.plannedEnd || "")}"></label></div>${renderPlanningFields(t)}<label>Task 메모<textarea name="memo">${escapeHtml(t.memo || "")}</textarea></label><fieldset class="dependency-editor"><legend>선행 Task · 모두 완료되면 실행</legend>${others.length?others.map(x=>`<label><input type="checkbox" name="dependencies" value="${escapeHtml(x.id)}" ${t.dependencies.includes(x.id)?"checked":""}>${escapeHtml(x.title)}</label>`).join(""):`<small>연결된 선행 Task가 없습니다.</small>`}<p>체크를 해제하면 선행 연결이 제거됩니다. 새 연결은 캔버스에서 추가하세요.</p></fieldset><label class="etvx"><b>E</b><span>Entry · 진입 기준</span><textarea name="entry">${escapeHtml(t.entry)}</textarea></label><label class="etvx"><b>T</b><span>Task · 수행 내용</span><textarea name="instructions">${escapeHtml(t.instructions)}</textarea></label><div class="etvx subtask-section"><b>S</b><span>Subtask · 세부 수행 업무</span>${itemsEditor(t.subtasks,t,"subtask",scope)}</div><div class="etvx"><b>V</b><span>Validation · 체크리스트</span>${itemsEditor(t.checklist,t,"check",scope)}</div><label class="etvx"><b>X</b><span>Exit · 완료 기준</span><textarea name="exit">${escapeHtml(t.exit)}</textarea></label>${renderContractFields(t)}<button class="primary full">${run?"현재 실행 건에 반영":"변경사항 저장"}</button></form>`;}
 
 __flowlineModules["components/workflowEditor"] = { renderWorkflowEditor, taskForm };
 })();
@@ -595,7 +3837,9 @@ __flowlineModules["components/workflowEditor"] = { renderWorkflowEditor, taskFor
 // components/runView.js
 (function () {
 const { escapeHtml, formatDate, taskSchedule, linkedText } = __flowlineModules["utils/html"];
-const { progressOf, requiredChecksComplete } = __flowlineModules["domain/workflowEngine"];
+const { progressOf } = __flowlineModules["domain/workflowEngine"];
+const { evaluateCompletion, getActiveAttempt, hasExecutionContract } = __flowlineModules["domain/aiNativeEngine"];
+const { renderAiNativePanel, renderPlanningMeta } = __flowlineModules["components/aiNativePanel"];
 const { workflowMap } = __flowlineModules["components/workflowMap"];
 const { taskForm } = __flowlineModules["components/workflowEditor"];
 
@@ -606,24 +3850,27 @@ function renderRuns(state,ui){
  if(!run)return `<section class="page workflow-page"><div class="empty tall"><span>▶</span><strong>실행 건이 없습니다</strong><p>Workflow 설계 화면에서 실행을 시작해 주세요.</p><button class="primary" data-action="navigate" data-view="workflows">설계로 이동</button></div></section>`;
  const workflow=run.definitionSnapshot;
  const definition=workflow.tasks.find(task=>task.id===ui.selectedTaskId)||workflow.tasks.find(task=>run.tasks.find(item=>item.taskId===task.id&&["ready","in_progress"].includes(item.status)))||workflow.tasks[0];
+ if(!definition)return `<section class="page workflow-page"><div class="empty"><strong>실행 Task가 없습니다</strong><p>실행 건에 수행할 Task를 추가해 주세요.</p><button class="primary" data-action="add-task" data-scope="run">실행 Task 추가</button></div></section>`;
  const runtimeTask=run.tasks.find(task=>task.taskId===definition.id),progress=progressOf(run);
+ const hasAiExecution=workflow.tasks.some(hasExecutionContract)||(run.governance?.attempts?.length||0)>0;
  const resetDefinition=workflow.tasks.find(task=>task.id===ui.resetTaskId);
  const editing=ui.runEditMode?workflow.tasks.find(task=>task.id===ui.editingTaskId):null;
  const mapInstance=ui.runEditMode?null:run;
- return `<section class="page workflow-page"><div class="toolbar"><label>실행 건<select data-action="select-run">${state.instances.map(item=>`<option value="${item.id}" ${item.id===run.id?"selected":""}>${escapeHtml(item.name)}</option>`).join("")}</select></label><div class="toolbar-actions"><button class="secondary" data-action="download-run-report">▤ 리포트</button><button class="secondary" data-action="open-template-dialog">☆ 템플릿 저장</button><button class="${ui.runEditMode?"primary":"secondary"}" data-action="toggle-run-edit">${ui.runEditMode?"✓ 실행 편집 완료":"✎ 실행 Workflow 편집"}</button><div class="run-summary"><span>전체 진행률</span><strong>${progress}%</strong><div class="progress"><i style="width:${progress}%"></i></div></div></div></div>${ui.runEditMode?`<div class="run-edit-banner"><strong>현재 실행 건 편집 중</strong><span>Task 추가·삭제·수정과 연결 관계 변경은 이 실행 건에만 적용됩니다. 기존 완료·체크 상태는 유지됩니다.</span></div>`:""}<div class="workspace ${ui.runEditMode?"canvas-workspace":""}"><div class="canvas-panel"><div class="canvas-head"><div><span class="eyebrow">${escapeHtml(workflow.name)} · V${run.workflowVersion}</span><h2>${escapeHtml(run.name)}</h2><p>${formatDate(run.createdAt)} 시작</p>${ui.runEditMode?`<small class="drag-hint">Task 이동, 화살표 연결 편집, 더블클릭 설정이 가능합니다.</small>`:""}</div><span class="status-pill ${ui.runEditMode?"ready":run.status==="completed"?"completed":"in_progress"}">${ui.runEditMode?"편집 중":run.status==="completed"?"완료":"실행 중"}</span></div>${workflowMap(workflow,mapInstance,definition.id,ui.expandedTaskIds,ui.mapZoom,ui.runEditMode?ui.selectedConnection:null)}${ui.runEditMode?`<button class="add-task" data-action="add-task" data-scope="run">＋ 실행 Task 추가</button>`:`<div class="history"><span class="eyebrow">ACTIVITY</span><h3>최근 활동</h3>${run.history.slice(0,7).map(item=>`<div><i></i><p>${escapeHtml(item.message)}<small>${formatDate(item.at)}</small></p></div>`).join("")}</div>`}</div><aside class="detail-panel ${ui.runEditMode?"workflow-side":""}">${runtime(definition,runtimeTask,run,ui.runEditMode)}</aside></div>${resetDefinition?resetDialog(resetDefinition,workflow):""}${editing?`<div class="modal-backdrop"><section class="task-modal" role="dialog" aria-modal="true" aria-label="실행 Task 설정" data-action="modal-panel">${taskForm(editing,workflow,true,"run")}</section></div>`:""}${ui.templateRunId===run.id?templateDialog(run):""}</section>`;
+ return `<section class="page workflow-page"><div class="toolbar"><label>실행 건<select data-action="select-run">${state.instances.map(item=>`<option value="${escapeHtml(item.id)}" ${item.id===run.id?"selected":""}>${escapeHtml(item.name)}</option>`).join("")}</select></label><div class="toolbar-actions"><button class="secondary" data-action="download-run-report">▤ 리포트</button><button class="secondary" data-action="open-template-dialog">☆ 템플릿 저장</button><button class="${ui.runEditMode?"primary":"secondary"}" data-action="toggle-run-edit">${ui.runEditMode?"✓ 실행 편집 완료":"✎ 실행 Workflow 편집"}</button><div class="run-summary"><span>전체 진행률</span><strong>${progress}%</strong><div class="progress"><i style="width:${progress}%"></i></div></div></div></div>${ui.runEditMode?`<div class="run-edit-banner"><strong>현재 실행 건 편집 중</strong><span>Task 추가·삭제·수정과 연결 관계 변경은 이 실행 건에만 적용됩니다. ${hasAiExecution?"입력·역할·검증 기준·의존성이 바뀌면 관련 결과를 재검토해야 합니다. 과거 수행 기록은 보존합니다.":"기존 완료·체크 상태는 유지됩니다."}</span></div>`:""}<div class="workspace ${ui.runEditMode?"canvas-workspace":""}"><div class="canvas-panel"><div class="canvas-head"><div><span class="eyebrow">${escapeHtml(workflow.name)} · V${escapeHtml(run.workflowVersion)}</span><h2>${escapeHtml(run.name)}</h2><p>${formatDate(run.createdAt)} 시작</p>${ui.runEditMode?`<small class="drag-hint">Task 이동, 화살표 연결 편집, 더블클릭 설정이 가능합니다.</small>`:""}</div><span class="status-pill ${ui.runEditMode?"ready":run.status==="completed"?"completed":"in_progress"}">${ui.runEditMode?"편집 중":run.status==="completed"?"완료":"실행 중"}</span></div>${workflowMap(workflow,mapInstance,definition.id,ui.expandedTaskIds,ui.mapZoom,ui.runEditMode?ui.selectedConnection:null)}${ui.runEditMode?`<button class="add-task" data-action="add-task" data-scope="run">＋ 실행 Task 추가</button>`:`<div class="history"><span class="eyebrow">ACTIVITY</span><h3>최근 활동</h3>${run.history.slice(0,7).map(item=>`<div><i></i><p>${escapeHtml(item.message)}<small>${formatDate(item.at)}</small></p></div>`).join("")}</div>`}</div><aside class="detail-panel ${ui.runEditMode?"workflow-side":""}">${runtime(definition,runtimeTask,run,ui.runEditMode,ui.demoActorDisplayName)}</aside></div>${resetDefinition?resetDialog(resetDefinition,workflow,run):""}${editing?`<div class="modal-backdrop"><section class="task-modal" role="dialog" aria-modal="true" aria-label="실행 Task 설정" data-action="modal-panel">${taskForm(editing,workflow,true,"run")}</section></div>`:""}${ui.templateRunId===run.id?templateDialog(run):""}</section>`;
 }
 
-function templateDialog(run){return `<div class="modal-backdrop" data-action="close-template-dialog"><section class="task-modal template-modal" role="dialog" aria-modal="true" aria-label="Workflow 템플릿 저장" data-action="modal-panel"><div class="panel-title"><div><span class="eyebrow">BEST PRACTICE TEMPLATE</span><h3>실행본을 Workflow로 저장</h3></div><button class="icon-button" data-action="close-template-dialog" type="button">×</button></div><p class="run-edit-notice">현재 실행에서 보완한 Task, 연결, ETVX와 체크리스트 구조를 새 Workflow 정의로 복제합니다. 실행 상태와 체크 결과는 포함하지 않습니다.</p><form data-form="save-run-template"><label>템플릿 이름<input name="name" value="${escapeHtml(run.definitionSnapshot.name)} · 모범 사례" required></label><label>설명<textarea name="description">${escapeHtml(run.definitionSnapshot.description||"")}</textarea></label><div class="reset-actions"><button type="button" class="secondary" data-action="close-template-dialog">취소</button><button class="primary" type="submit">Workflow 설계에 저장</button></div></form></section></div>`}
+function templateDialog(run){return `<div class="modal-backdrop" data-action="close-template-dialog"><section class="task-modal template-modal" role="dialog" aria-modal="true" aria-label="Workflow 템플릿 저장" data-action="modal-panel"><div class="panel-title"><div><span class="eyebrow">BEST PRACTICE TEMPLATE</span><h3>실행본을 Workflow로 저장</h3></div><button class="icon-button" data-action="close-template-dialog" type="button">×</button></div><p class="run-edit-notice">현재 실행에서 보완한 Task, 연결, ETVX, 업무 계획과 실행 계약을 새 Workflow 정의로 복제합니다. 실행 상태와 체크 결과는 포함하지 않습니다.</p><form data-form="save-run-template"><label>템플릿 이름<input name="name" value="${escapeHtml(run.definitionSnapshot.name)} · 모범 사례" required></label><label>설명<textarea name="description">${escapeHtml(run.definitionSnapshot.description||"")}</textarea></label><div class="reset-actions"><button type="button" class="secondary" data-action="close-template-dialog">취소</button><button class="primary" type="submit">Workflow 설계에 저장</button></div></form></section></div>`}
 
-function runtime(task,runtimeTask,run,editing=false){
- const allowed=requiredChecksComplete(run,task.id),disabled=["blocked","completed"].includes(runtimeTask.status);
+function runtime(task,runtimeTask,run,editing=false,actorName=""){
+ const allowed=evaluateCompletion(run,task.id).allowed,attempt=getActiveAttempt(run,task.id),disabled=editing||run.governance?.mode==="enforced"||["blocked","completed"].includes(runtimeTask.status)||(hasExecutionContract(task)&&(!attempt||["rejected","accepted","execution_failed","cancelled","invalidated"].includes(attempt.state)));
  const hasProgress=runtimeTask.startedAt||runtimeTask.completedAt||runtimeTask.checklist.some(item=>item.checked)||runtimeTask.subtasks.some(item=>item.completed);
- return `<div class="panel-title"><div><span class="status-pill ${runtimeTask.status}">${labels[runtimeTask.status]}</span><h3>${escapeHtml(task.title)}${escapeHtml(taskSchedule(task))}</h3><p class="owner">담당 · ${escapeHtml(task.assignee)} · 우선순위 ${task.priority}</p></div></div>${editing?`<button class="primary full run-task-edit" data-action="open-task-settings" data-task-id="${task.id}">이 실행 건의 Task 설정</button>`:""}${criteria("E","진입 기준",task.entry)}${criteria("T","수행 내용",task.instructions||"등록된 수행 지침이 없습니다.")}${task.subtasks.length?`<div class="runtime-checks subtasks"><div class="criteria-head"><b>S</b><div><span>Subtask</span><small>${runtimeTask.subtasks.filter(item=>item.completed).length}/${runtimeTask.subtasks.length} 완료</small></div></div>${task.subtasks.map(item=>{const record=runtimeTask.subtasks.find(value=>value.itemId===item.id),done=record?.completed;return `<label class="runtime-check ${disabled?"disabled":""}"><input type="checkbox" data-action="toggle-subtask" data-task-id="${task.id}" data-item-id="${item.id}" ${done?"checked":""} ${disabled?"disabled":""}><span>${escapeHtml(item.title)}${done ? `<small class="check-audit">${escapeHtml(record.checkedBy || "기록 없음")} · ${record.checkedAt ? escapeHtml(formatDate(record.checkedAt)) : "시각 기록 없음"}</small>` : ""}</span>${item.required?"<em>필수</em>":""}</label>`;}).join("")}</div>`:""}<div class="runtime-checks"><div class="criteria-head"><b>V</b><div><span>완료 체크리스트</span><small>${runtimeTask.checklist.filter(item=>item.checked).length}/${runtimeTask.checklist.length} 완료</small></div></div>${task.checklist.map(item=>{const record=runtimeTask.checklist.find(value=>value.itemId===item.id),checked=record?.checked;return `<label class="runtime-check ${disabled?"disabled":""}"><input type="checkbox" data-action="toggle-check" data-task-id="${task.id}" data-item-id="${item.id}" ${checked?"checked":""} ${disabled?"disabled":""}><span>${escapeHtml(item.text)}${checked ? `<small class="check-audit">${escapeHtml(record.checkedBy || "기록 없음")} · ${record.checkedAt ? escapeHtml(formatDate(record.checkedAt)) : "시각 기록 없음"}</small>` : ""}</span>${item.required?"<em>필수</em>":""}</label>`;}).join("")}</div>${criteria("X","완료 기준",task.exit)}<div class="task-memo-preview"><span>메모 링크</span><p>${linkedText(task.memo || "")}</p></div><form data-form="task-memo" data-task-id="${task.id}"><label>Task 메모<textarea name="memo">${escapeHtml(task.memo || "")}</textarea></label><button class="secondary" type="submit">메모 저장</button></form>${editing?"":runtimeTask.status==="ready"?`<button class="primary full" data-action="start-task" data-task-id="${task.id}">업무 시작</button>`:""}${editing?"":runtimeTask.status==="in_progress"?`<button class="primary full" data-action="complete-task" data-task-id="${task.id}" ${allowed?"":"disabled"}>${allowed?"Task 완료":"필수 Subtask와 체크리스트를 완료해 주세요"}</button>`:""}${editing?"":runtimeTask.status==="blocked"?`<div class="blocked-note">선행 Task가 모두 완료되면 자동으로 열립니다.</div>`:""}${editing?"":runtimeTask.status==="completed"?`<div class="completed-note">✓ ${formatDate(runtimeTask.completedAt)} 완료</div>`:""}${editing?"":hasProgress?`<button class="reset-button full" data-action="open-reset-dialog" data-task-id="${task.id}">↺ Task 재수행 · Reset</button>`:""}`;
+ return `<div class="panel-title"><div><span class="status-pill ${escapeHtml(runtimeTask.status)}">${escapeHtml(labels[runtimeTask.status] || runtimeTask.status)}</span><h3>${escapeHtml(task.title)}${escapeHtml(taskSchedule(task))}</h3><p class="owner">담당 · ${escapeHtml(task.assignee)} · 우선순위 ${escapeHtml(task.priority)}</p>${renderPlanningMeta(task)}</div></div>${editing?`<button class="primary full run-task-edit" data-action="open-task-settings" data-task-id="${escapeHtml(task.id)}">이 실행 건의 Task 설정</button>`:""}${criteria("E","진입 기준",task.entry)}${criteria("T","수행 내용",task.instructions||"등록된 수행 지침이 없습니다.")}${task.subtasks.length?`<div class="runtime-checks subtasks"><div class="criteria-head"><b>S</b><div><span>Subtask</span><small>${runtimeTask.subtasks.filter(item=>item.completed).length}/${runtimeTask.subtasks.length} 완료</small></div></div>${task.subtasks.map(item=>{const record=runtimeTask.subtasks.find(value=>value.itemId===item.id),done=record?.completed;return `<label class="runtime-check ${disabled?"disabled":""}"><input type="checkbox" data-action="toggle-subtask" data-task-id="${escapeHtml(task.id)}" data-item-id="${escapeHtml(item.id)}" ${done?"checked":""} ${disabled?"disabled":""}><span>${escapeHtml(item.title)}${done ? `<small class="check-audit">${escapeHtml(record.checkedBy || "기록 없음")} · ${record.checkedAt ? escapeHtml(formatDate(record.checkedAt)) : "시각 기록 없음"}</small>` : ""}</span>${item.required?"<em>필수</em>":""}</label>`;}).join("")}</div>`:""}<div class="runtime-checks"><div class="criteria-head"><b>V</b><div><span>완료 체크리스트</span><small>${runtimeTask.checklist.filter(item=>item.checked).length}/${runtimeTask.checklist.length} 완료</small></div></div>${task.checklist.map(item=>{const record=runtimeTask.checklist.find(value=>value.itemId===item.id),checked=record?.checked;return `<label class="runtime-check ${disabled?"disabled":""}"><input type="checkbox" data-action="toggle-check" data-task-id="${escapeHtml(task.id)}" data-item-id="${escapeHtml(item.id)}" ${checked?"checked":""} ${disabled?"disabled":""}><span>${escapeHtml(item.text)}${checked ? `<small class="check-audit">${escapeHtml(record.checkedBy || "기록 없음")} · ${record.checkedAt ? escapeHtml(formatDate(record.checkedAt)) : "시각 기록 없음"}</small>` : ""}</span>${item.required?"<em>필수</em>":""}</label>`;}).join("")}</div>${criteria("X","완료 기준",task.exit)}${renderAiNativePanel(task,runtimeTask,run,{readOnly:editing,actorName})}<div class="task-memo-preview"><span>메모 링크</span><p>${linkedText(task.memo || "")}</p></div><form data-form="task-memo" data-task-id="${escapeHtml(task.id)}"><label>Task 메모<textarea name="memo">${escapeHtml(task.memo || "")}</textarea></label><button class="secondary" type="submit">메모 저장</button></form>${editing?"":runtimeTask.status==="ready"&&!hasExecutionContract(task)?`<button class="primary full" data-action="start-task" data-task-id="${escapeHtml(task.id)}">업무 시작</button>`:""}${editing?"":runtimeTask.status==="in_progress"?`<button class="primary full" data-action="complete-task" data-task-id="${escapeHtml(task.id)}" ${allowed?"":"disabled"}>${allowed?"Task 완료":hasExecutionContract(task)?"검증·승인 등 완료 조건을 확인해 주세요":"필수 Subtask와 체크리스트를 완료해 주세요"}</button>`:""}${editing?"":runtimeTask.status==="blocked"?`<div class="blocked-note">선행 Task가 모두 완료되면 자동으로 열립니다.</div>`:""}${editing?"":runtimeTask.status==="completed"?`<div class="completed-note">✓ ${formatDate(runtimeTask.completedAt)} 완료</div>`:""}${editing?"":hasProgress?`<button class="reset-button full" data-action="open-reset-dialog" data-task-id="${escapeHtml(task.id)}">↺ Task 재수행 · Reset</button>`:""}`;
 }
 
-function resetDialog(task,workflow){
+function resetDialog(task,workflow,run){
  const downstream=connectedCount(task.id,workflow)-1;
- return `<div class="modal-backdrop" data-action="close-reset-dialog"><section class="reset-modal" role="dialog" aria-modal="true" aria-label="Task Reset 확인" data-action="modal-panel"><div class="reset-icon">↺</div><span class="eyebrow">RESET TASK</span><h2>“${escapeHtml(task.title)}”을 다시 수행할까요?</h2><p class="reset-warning">Reset하면 체크리스트, Subtask, 시작·완료 시간이 초기화됩니다. 이 작업은 실행 이력에 기록됩니다.</p><form data-form="reset-task" data-task-id="${task.id}"><label class="reset-option"><input type="radio" name="resetScope" value="task" ${downstream?"":"checked"}><span><strong>현재 Task만 Reset</strong><small>후속 Task의 현재 상태와 완료 기록은 유지합니다.</small></span></label><label class="reset-option recommended"><input type="radio" name="resetScope" value="downstream" ${downstream?"checked":""}><span><strong>연결된 이후 모든 Task Reset</strong><small>현재 Task와 연결된 후속 Task ${downstream}개를 함께 초기화합니다.</small></span><em>권장</em></label><div class="reset-actions"><button type="button" class="secondary" data-action="close-reset-dialog">취소</button><button type="submit" class="reset-confirm">확인하고 Reset</button></div></form></section></div>`;
+ const protectedRun=workflow.tasks.some(hasExecutionContract)||(run.governance?.attempts?.length||0)>0;
+ return `<div class="modal-backdrop" data-action="close-reset-dialog"><section class="reset-modal" role="dialog" aria-modal="true" aria-label="Task Reset 확인" data-action="modal-panel"><div class="reset-icon">↺</div><span class="eyebrow">RESET TASK</span><h2>“${escapeHtml(task.title)}”을 다시 수행할까요?</h2><p class="reset-warning">Reset하면 체크리스트, Subtask, 시작·완료 시간이 초기화됩니다. ${protectedRun?"이전 수행 회차·증거·승인은 이력에 남기고 현재 결과의 유효성을 다시 확인합니다.":"이 작업은 실행 이력에 기록됩니다."}</p><form data-form="reset-task" data-task-id="${escapeHtml(task.id)}"><label class="reset-option"><input type="radio" name="resetScope" value="task" ${downstream?"":"checked"}><span><strong>현재 Task만 Reset</strong><small>${protectedRun?"후속 업무가 이 결과를 이미 사용했다면 단독 Reset이 차단됩니다. 아래 후속 전체 Reset을 선택하세요.":"후속 Task의 현재 상태와 완료 기록은 유지합니다."}</small></span></label><label class="reset-option recommended"><input type="radio" name="resetScope" value="downstream" ${downstream?"checked":""}><span><strong>연결된 이후 모든 Task Reset</strong><small>현재 Task와 연결된 후속 Task ${downstream}개를 함께 초기화합니다.</small></span><em>권장</em></label><div class="reset-actions"><button type="button" class="secondary" data-action="close-reset-dialog">취소</button><button type="submit" class="reset-confirm">확인하고 Reset</button></div></form></section></div>`;
 }
 
 function connectedCount(taskId,workflow){const ids=new Set([taskId]);let changed=true;while(changed){changed=false;workflow.tasks.forEach(task=>{if(!ids.has(task.id)&&task.dependencies.some(id=>ids.has(id))){ids.add(task.id);changed=true;}});}return ids.size;}
@@ -636,9 +3883,14 @@ __flowlineModules["components/runView"] = { renderRuns };
 (function () {
 const { captureScroll,restoreScroll } = __flowlineModules["utils/scrollPosition"];
 const { escapeHtml } = __flowlineModules["utils/html"];
+const { beginAttempt,recordResult,recordDispositions,validateAttempt,decideApproval,publishOutputs } = __flowlineModules["domain/aiNativeEngine"];
+const { createDemoInput,runDemo } = __flowlineModules["services/demoExecution"];
+const { getDevelopmentTemplate } = __flowlineModules["data/developmentTemplates"];
+const { renderTemplateLibrary } = __flowlineModules["components/templateLibrary"];
+const { synchronizeGeneratedBindings,assertTaskCanBeRemoved } = __flowlineModules["services/workflowStructure"];
 const { seedState } = __flowlineModules["data/seed"];const { ApiRepository } = __flowlineModules["infrastructure/apiRepository"];const { createChecklistItem,createSubtask,createTask,createWorkflow,normalizeState,validateWorkflow } = __flowlineModules["domain/workflowModel"];const { completeTask,reconcileInstanceStructure,resetTask,startInstance,startTask,toggleChecklist,toggleSubtask } = __flowlineModules["domain/workflowEngine"];const { buildRunReport,cloneWorkflowAsTemplate,downloadText,parseWorkflow,safeFilename,serializeWorkflow } = __flowlineModules["services/workflowTransfer"];const { pathBetweenPoints,pathData,previewPath } = __flowlineModules["components/workflowMap"];const { renderLayout } = __flowlineModules["components/layout"];const { renderDashboard } = __flowlineModules["components/dashboard"];const { renderWorkflowEditor } = __flowlineModules["components/workflowEditor"];const { renderRuns } = __flowlineModules["components/runView"];
 window.FlowlineCompatibility.markModuleLoaded();const repo=new ApiRepository(seedState);const root=document.querySelector("#app");window.FlowlineCompatibility.showStartupLoading();
-Promise.all([repo.load(),fetch("/api/auth").then(r=>r.ok?r.json():{configured:false,user:null}).catch(()=>({configured:false,user:null}))]).then(async ([loadedState,auth])=>{let state=normalizeState(loadedState),ui={selectedTaskId:null,selectedConnection:null,editingTaskId:null,resetTaskId:null,templateRunId:null,runEditMode:false,drag:null,expandedTaskIds:[],mapZoom:.85};repo.save(state);
+Promise.all([repo.load(),fetch("/api/auth").then(r=>r.ok?r.json():{configured:false,user:null}).catch(()=>({configured:false,user:null}))]).then(async ([loadedState,auth])=>{let state=normalizeState(loadedState),ui={selectedTaskId:null,selectedConnection:null,editingTaskId:null,resetTaskId:null,templateRunId:null,runEditMode:false,drag:null,expandedTaskIds:[],mapZoom:.85,templateDialogOpen:false,templateCategory:"all",selectedTemplateId:null,saveError:null};
 const NAME_KEY="flowline.displayName";
 async function saveIdentity(name){
  if(repo.mode==="local"){auth.user={name:name.trim(),id:null,username:"",provider:"local"};return;}
@@ -667,12 +3919,17 @@ let renderedContext=null;
 function render(){
  const context=[state.activeView,state.selectedWorkflowId,state.selectedInstanceId].join("|");
  const scroll=renderedContext===context?captureScroll(root):null;
+ ui.demoActorDisplayName=ui.demoActorName||auth.user?.name||"미지정";
  const content=state.activeView==="dashboard"?renderDashboard(state):state.activeView==="workflows"?renderWorkflowEditor(state,ui):renderRuns(state,ui);
- root.innerHTML=renderLayout(state,content)+startRunDialog()+identityView();
+ root.innerHTML=renderLayout(state,saveNotice()+content)+startRunDialog()+renderTemplateLibrary(ui)+identityView()+demoActorDialog();
  if(scroll)restoreScroll(root,scroll);
  renderedContext=context;
 }
 
+function demoActorDialog(){
+ if(!ui.demoActorDialog)return "";
+ return '<div class="modal-backdrop identity-backdrop"><section class="task-modal identity-modal" role="dialog" aria-modal="true" aria-label="모의 역할 전환"><h2>모의 수행자 전환</h2><p>이름 기반 실증 역할입니다. 로그인 신원이나 운영 권한을 변경하지 않습니다.</p><form data-form="demo-actor"><label>모의 수행자 이름<input name="name" required maxlength="80" value="'+escapeHtml(ui.demoActorDisplayName||'')+'"></label><div class="reset-actions"><button type="button" class="secondary" data-action="cancel-demo-actor">취소</button><button type="submit" class="primary">역할 전환</button></div></form></section></div>';
+}
 function startRunDialog(){
  const workflow=state.workflows.find(w=>w.id===ui.startRunWorkflowId);if(!workflow)return "";
  return '<div class="modal-backdrop"><section class="task-modal identity-modal" role="dialog" aria-modal="true" aria-label="Workflow 실행 시작"><h2>Workflow 실행 시작</h2><form data-form="start-run"><label>실행 건 이름<input name="name" required maxlength="200" value="'+escapeHtml(workflow.name+' · '+new Date().toLocaleDateString("ko-KR"))+'"></label><div class="reset-actions"><button type="button" class="secondary" data-action="cancel-start-run">취소</button><button class="primary" type="submit">실행 시작</button></div></form></section></div>';
@@ -705,6 +3962,7 @@ root.addEventListener("drop", e => {
  if(!row||!drag||row.dataset.taskId!==drag.taskId||row.dataset.kind!==drag.kind||row.dataset.scope!==drag.scope)return;
  e.preventDefault();itemDrag=null;
  if(row.dataset.itemId===drag.itemId){row.classList.remove("item-drop-target","item-dragging");return;}
+ const stateBefore=structuredClone(state);
  try {
   syncOpenTaskForm();const task=taskForScope(drag.scope,drag.taskId),items=drag.kind==="subtask"?task.subtasks:task.checklist;
   const from=items.findIndex(x=>x.id===drag.itemId);if(from<0)return;
@@ -712,17 +3970,48 @@ root.addEventListener("drop", e => {
   const [item]=items.splice(from,1);items.splice(to,0,item);
   if(drag.scope==="run")reconcileSelectedRun(`“${task.title}”의 ${drag.kind==="subtask"?"Subtask":"체크리스트"} 순서를 변경했습니다.`);
   commit();
- } catch(error){toast(error.message,"error");}
+ } catch(error){state=stateBefore;toast(error.message,"error");}
 });
 root.addEventListener("dragend",()=>{itemDrag=null;root.querySelectorAll(".item-drop-target,.item-dragging").forEach(x=>x.classList.remove("item-drop-target","item-dragging"));});
-function commit(){repo.save(state);render()}function toast(msg,kind="info"){const e=document.querySelector("#toast");e.textContent=msg;e.className=`toast show ${kind}`;setTimeout(()=>e.className="toast",2500)}
-root.addEventListener("click",e=>{const t=e.target.closest("[data-action]");if(!t)return;const a=t.dataset.action;try{if(a==="change-name"){ui.nameDialog=true;render();return;}
+let saveSequence=0;
+function saveNotice(){return ui.saveError?'<div class="save-error" role="alert"><strong>저장되지 않은 변경사항</strong><span>'+escapeHtml(ui.saveError)+'</span><button type="button" data-action="retry-save">다시 저장</button></div>':"";}
+function commit(message){
+ const sequence=++saveSequence;render();
+ return repo.save(state).then(()=>{if(sequence===saveSequence&&ui.saveError){ui.saveError=null;render();}if(message)toast(message,"success");return true;}).catch(error=>{if(sequence===saveSequence){ui.saveError=error.message;render();}toast(error.message+" 변경사항을 다시 저장해 주세요.","error");return false;});
+}
+function actorForName(name){const display=String(name||ui.demoActorName||auth.user?.name||"").trim();if(!display)throw Error("사용자 이름을 먼저 입력해 주세요.");return {id:"demo:"+display,name:display,kind:"human"};}
+function currentActor(){return actorForName(ui.demoActorName||auth.user?.name);}
+function parseJsonField(data,key,label){try{return JSON.parse(String(data.get(key)||""));}catch{throw Error(label+" JSON 형식을 확인해 주세요.");}}
+function toast(msg,kind="info"){const e=document.querySelector("#toast");e.textContent=msg;e.className=`toast show ${kind}`;setTimeout(()=>e.className="toast",2500)}
+root.addEventListener("click",e=>{const t=e.target.closest("[data-action]");if(!t)return;const a=t.dataset.action;const before=structuredClone(state);try{if(a==="change-name"){ui.nameDialog=true;render();return;}
+ if(a==="switch-demo-actor"){ui.demoActorDialog=true;render();return;}
+ if(a==="cancel-demo-actor"){ui.demoActorDialog=false;render();return;}
+ if(a==="retry-save"){commit("변경사항을 저장했습니다.");return;}
+ if(a==="open-template-library"){ui.templateDialogOpen=true;render();return;}
+ if(a==="close-template-library"){ui.templateDialogOpen=false;render();return;}
+ if(a==="select-development-template"){ui.selectedTemplateId=t.dataset.templateId;render();return;}
+ if(a==="filter-development-templates"){ui.templateCategory=t.dataset.templateCategory;ui.selectedTemplateId=null;render();return;}
+ if(a==="apply-development-template"){
+  const template=getDevelopmentTemplate(t.dataset.templateId);if(!template)throw Error("개발 절차 템플릿을 선택해 주세요.");
+  const workflow=cloneWorkflowAsTemplate(template.workflow);
+  workflow.templateSource={templateId:template.id,templateVersion:template.version,category:template.category,name:template.name};
+  const errors=validateWorkflow(workflow);if(errors.length)throw Error(errors[0]);
+  state.workflows.push(workflow);state.selectedWorkflowId=workflow.id;state.activeView="workflows";ui.selectedTaskId=workflow.tasks[0]?.id||null;ui.selectedConnection=null;ui.templateDialogOpen=false;ui.runEditMode=false;
+  commit("개발 절차 템플릿으로 Workflow를 만들었습니다.");return;
+ }
+ if(a==="ai-fill-demo-inputs"){
+  const form=t.closest(".ai-native-panel")?.querySelector('form[data-form="ai-begin-attempt"]');
+  if(form){const inputs=createDemoInput(selectedRun(),t.dataset.taskId,actorForName(form.elements.authorName.value));form.elements.inputsJson.value=JSON.stringify(inputs,null,2);if(!form.elements.authorName.value)form.elements.authorName.value=currentActor().name;}
+  return;
+ }
+ if(a==="ai-run-demo"){updateRun(run=>runDemo(run,t.dataset.taskId,currentActor(),t.dataset.outcome||"pass"),"모의 결과를 등록했습니다. 검증과 사람 승인이 필요합니다.");return;}
+ if(a==="ai-validate"){updateRun(run=>validateAttempt(run,t.dataset.taskId,currentActor()),"현재 결과를 검증했습니다.");return;}
  if(a==="modal-panel")return
  if(a==="navigate"){state.activeView=t.dataset.view;ui.selectedTaskId=null;ui.selectedConnection=null;ui.editingTaskId=null;ui.runEditMode=false;commit()}
  if(a==="select-task"){clearTimeout(ui.clickTimer);ui.clickTimer=setTimeout(()=>{ui.selectedTaskId=t.dataset.taskId;ui.selectedConnection=null;render()},220);return}
  if(a==="select-connection"){ui.selectedConnection={from:t.dataset.from,to:t.dataset.to};render();return}
  if(a==="clear-connection-selection"){ui.selectedConnection=null;render();return}
- if(a==="delete-connection"){if(confirm("이 Task 연결을 삭제할까요?")){removeConnection(t.dataset.from,t.dataset.to);if(state.activeView==="runs")reconcileSelectedRun("실행 중 Task 연결을 삭제했습니다.");ui.selectedConnection=null;commit();toast("Task 연결을 삭제했습니다.","success")}return}
+ if(a==="delete-connection"){if(confirm("이 Task 연결을 삭제할까요?")){removeConnection(t.dataset.from,t.dataset.to);if(state.activeView==="runs")reconcileSelectedRun("실행 중 Task 연결을 삭제했습니다.");ui.selectedConnection=null;commit("Task 연결을 삭제했습니다.")}return}
  if(a==="toggle-run-edit"){ui.runEditMode=!ui.runEditMode;ui.selectedConnection=null;ui.editingTaskId=null;render();return}
  if(a==="open-task-settings"){ui.selectedTaskId=t.dataset.taskId;ui.editingTaskId=t.dataset.taskId;render()}
  if(a==="close-task-settings"){ui.editingTaskId=null;render()}
@@ -743,40 +4032,97 @@ root.addEventListener("click",e=>{const t=e.target.closest("[data-action]");if(!
  if(a==="add-check"){syncOpenTaskForm();const task=taskForScope(t.dataset.scope,t.dataset.taskId);task.checklist.push(createChecklistItem("새 확인 항목"));if(t.dataset.scope==="run")reconcileSelectedRun(`“${task.title}”에 체크 항목을 추가했습니다.`);commit()}
  if(a==="delete-check"){syncOpenTaskForm();const task=taskForScope(t.dataset.scope,t.dataset.taskId);task.checklist=task.checklist.filter(i=>i.id!==t.dataset.itemId);if(t.dataset.scope==="run")reconcileSelectedRun(`“${task.title}”의 체크 항목을 삭제했습니다.`);commit()}
  if(a==="add-subtask"){syncOpenTaskForm();const task=taskForScope(t.dataset.scope,t.dataset.taskId);task.subtasks.push(createSubtask());if(t.dataset.scope==="run")reconcileSelectedRun(`“${task.title}”에 Subtask를 추가했습니다.`);commit()}
- if(a==="delete-subtask"){syncOpenTaskForm();const task=taskForScope(t.dataset.scope,t.dataset.taskId);task.subtasks=task.subtasks.filter(i=>i.id!==t.dataset.itemId);if(t.dataset.scope==="run")reconcileSelectedRun(`“${task.title}”의 Subtask를 삭제했습니다.`);commit()}
- if(a==="delete-task"){if(!confirm("이 Task를 삭제할까요?"))return;const runScope=t.dataset.scope==="run",w=runScope?selectedRun().definitionSnapshot:selectedWorkflow();if(w.tasks.length===1)throw Error("마지막 Task는 삭제할 수 없습니다.");const title=w.tasks.find(x=>x.id===t.dataset.taskId)?.title||"Task";w.tasks=w.tasks.filter(x=>x.id!==t.dataset.taskId);w.tasks.forEach(x=>x.dependencies=x.dependencies.filter(id=>id!==t.dataset.taskId));if(runScope)reconcileSelectedRun(`실행 중 “${title}” Task를 삭제했습니다.`);ui.selectedTaskId=null;ui.selectedConnection=null;ui.editingTaskId=null;commit()}
+ if(a==="delete-subtask"){syncOpenTaskForm();const task=taskForScope(t.dataset.scope,t.dataset.taskId);if(task.executionContract?.steps?.some(step=>step.subtaskId===t.dataset.itemId))throw Error("실행 계약의 step에 연결된 Subtask입니다. 고급 계약에서 subtaskId 연결을 해제한 뒤 삭제해 주세요.");task.subtasks=task.subtasks.filter(i=>i.id!==t.dataset.itemId);if(t.dataset.scope==="run")reconcileSelectedRun(`“${task.title}”의 Subtask를 삭제했습니다.`);commit()}
+ if(a==="delete-task"){if(!confirm("이 Task를 삭제할까요?"))return;const runScope=t.dataset.scope==="run",w=runScope?selectedRun().definitionSnapshot:selectedWorkflow();if(w.tasks.length===1)throw Error("마지막 Task는 삭제할 수 없습니다.");const title=w.tasks.find(x=>x.id===t.dataset.taskId)?.title||"Task";assertTaskCanBeRemoved(w,t.dataset.taskId);w.tasks=w.tasks.filter(x=>x.id!==t.dataset.taskId);w.tasks.forEach(x=>x.dependencies=x.dependencies.filter(id=>id!==t.dataset.taskId));synchronizeGeneratedBindings(w);if(runScope)reconcileSelectedRun(`실행 중 “${title}” Task를 삭제했습니다.`);ui.selectedTaskId=null;ui.selectedConnection=null;ui.editingTaskId=null;commit()}
  if(a==="delete-workflow"){if(!confirm("Workflow 정의를 삭제할까요? 기존 실행 기록은 유지됩니다."))return;state.workflows=state.workflows.filter(w=>w.id!==t.dataset.workflowId);state.selectedWorkflowId=state.workflows[0]?.id||null;ui.selectedConnection=null;commit()}
  if(a==="start-run"){const w=state.workflows.find(w=>w.id===t.dataset.workflowId),errors=validateWorkflow(w);if(errors.length)throw Error(errors[0]);ui.startRunWorkflowId=w.id;render();root.querySelector("form[data-form=start-run] input")?.focus();return}
  if(a==="cancel-start-run"){ui.startRunWorkflowId=null;render();return}
  if(a==="open-run"){state.selectedInstanceId=t.dataset.runId;state.activeView="runs";ui.selectedTaskId=null;ui.runEditMode=false;commit()}
  if(a==="start-task")updateRun(r=>startTask(r,t.dataset.taskId));if(a==="toggle-check")updateRun(r=>toggleChecklist(r,t.dataset.taskId,t.dataset.itemId,auth.user));if(a==="complete-task")updateRun(r=>completeTask(r,t.dataset.taskId));
  if(a==="toggle-subtask")updateRun(r=>toggleSubtask(r,t.dataset.taskId,t.dataset.itemId,auth.user));
-}catch(err){toast(err.message,"error")}});
+}catch(err){state=before;toast(err.message,"error")}});
 root.addEventListener("change",e=>{const a=e.target.dataset.action;if(a==="select-workflow"){state.selectedWorkflowId=e.target.value;ui.selectedTaskId=null;ui.selectedConnection=null;commit()}if(a==="select-run"){state.selectedInstanceId=e.target.value;ui.selectedTaskId=null;ui.selectedConnection=null;ui.editingTaskId=null;ui.runEditMode=false;commit()}});
-root.addEventListener("change",async e=>{const input=e.target.closest("[data-workflow-import]");if(!input?.files?.[0])return;try{const workflow=parseWorkflow(await input.files[0].text()),errors=validateWorkflow(workflow);if(errors.length)throw Error(errors[0]);state.workflows.push(workflow);state.selectedWorkflowId=workflow.id;ui.selectedTaskId=workflow.tasks[0]?.id||null;ui.selectedConnection=null;commit();setTimeout(()=>toast("Workflow JSON을 가져왔습니다.","success"),0)}catch(error){toast(error.message,"error")}finally{input.value=""}});
-root.addEventListener("submit",e=>{if(e.target.getAttribute("action")==="/auth/logout")return;e.preventDefault();const f=e.target,d=new FormData(f);if(f.dataset.form==="task-memo"){const run=selectedRun(),task=run.definitionSnapshot.tasks.find(item=>item.id===f.dataset.taskId);task.memo=String(d.get("memo")||"").trim();run.updatedAt=new Date().toISOString();commit();setTimeout(()=>toast("메모를 저장했습니다.","success"),0);return}if(f.dataset.form==="save-run-template"){const run=state.instances.find(item=>item.id===ui.templateRunId)||selectedRun(),workflow=cloneWorkflowAsTemplate(run.definitionSnapshot,String(d.get("name")||""));workflow.description=String(d.get("description")||workflow.description).trim();state.workflows.push(workflow);state.selectedWorkflowId=workflow.id;state.activeView="workflows";ui.templateRunId=null;ui.runEditMode=false;ui.selectedTaskId=workflow.tasks[0]?.id||null;ui.selectedConnection=null;commit();setTimeout(()=>toast("현재 실행본을 Workflow 템플릿으로 저장했습니다.","success"),0);return}if(f.dataset.form==="reset-task"){const index=state.instances.findIndex(item=>item.id===state.selectedInstanceId);state.instances[index]=resetTask(state.instances[index],f.dataset.taskId,d.get("resetScope"));ui.resetTaskId=null;commit();setTimeout(()=>toast("선택한 범위의 Task를 Reset했습니다.","success"),0);return}if(f.dataset.form==="workflow"){const w=state.workflows.find(w=>w.id===f.dataset.workflowId);w.name=d.get("name").trim();w.description=d.get("description").trim();w.owner=d.get("owner").trim();w.updatedAt=new Date().toISOString()}if(f.dataset.form==="task"){const runScope=f.dataset.scope==="run",w=runScope?selectedRun().definitionSnapshot:selectedWorkflow(),t=w.tasks.find(t=>t.id===f.dataset.taskId),before=structuredClone(t);writeTaskFromForm(t,d);const errors=validateWorkflow(w).filter(message=>message.includes("순환")||message.includes("선행 Task 연결"));if(errors.length){Object.assign(t,before);throw Error(errors[0])}w.updatedAt=new Date().toISOString();if(runScope)reconcileSelectedRun(`실행 중 “${t.title}” Task 절차를 수정했습니다.`);ui.editingTaskId=null}commit();setTimeout(()=>toast("서버에 저장했습니다.","success"),0)});
-root.addEventListener("dblclick",e=>{const connection=e.target.closest("[data-connection]");if(connection&&structureEditing()){const from=connection.dataset.from,to=connection.dataset.to;if(confirm("이 Task 연결을 삭제할까요?")){removeConnection(from,to);if(state.activeView==="runs")reconcileSelectedRun("실행 중 Task 연결을 삭제했습니다.");ui.selectedConnection=null;commit();toast("Task 연결을 삭제했습니다.","success")}return}const card=e.target.closest("[data-task-card]");if(card&&structureEditing()&&!e.target.closest(".connection-handle")){clearTimeout(ui.clickTimer);ui.selectedTaskId=card.dataset.taskId;ui.editingTaskId=card.dataset.taskId;render()}});
+root.addEventListener("change",async e=>{const input=e.target.closest("[data-workflow-import]");if(!input?.files?.[0])return;try{const workflow=parseWorkflow(await input.files[0].text()),errors=validateWorkflow(workflow);state.workflows.push(workflow);state.selectedWorkflowId=workflow.id;ui.selectedTaskId=workflow.tasks[0]?.id||null;ui.selectedConnection=null;commit(errors.length?"정의를 가져왔습니다. 실행 전 Task 설정의 검증 오류를 확인해 주세요.":"Workflow JSON을 가져왔습니다.")}catch(error){toast(error.message,"error")}finally{input.value=""}});
+root.addEventListener("submit",e=>{
+ if(e.target.getAttribute("action")==="/auth/logout")return;
+ e.preventDefault();const f=e.target,d=new FormData(f),before=structuredClone(state);
+ try {
+  const form=f.dataset.form,taskId=f.dataset.taskId;
+  if(form==="demo-actor"){const name=String(d.get("name")||"").trim();if(!name||name.length>80)throw Error("모의 수행자 이름을 1~80자로 입력해 주세요.");ui.demoActorName=name;ui.demoActorDialog=false;render();return;}
+  if(form==="ai-begin-attempt"){
+   const inputs=parseJsonField(d,"inputsJson","입력"),author=actorForName(d.get("authorName")),reviewer=actorForName(d.get("reviewerName"));
+   const contract=selectedRun().definitionSnapshot.tasks.find(task=>task.id===taskId)?.executionContract;
+   const roleBindings=(contract?.roles||[]).map(role=>({roleId:role.roleId,actorId:role.roleId==="author"?author.id:role.roleId===(contract.approvalPolicy?.requiredRoleId||"reviewer")?reviewer.id:role.kind==="human"?currentActor().id:"demo:"+role.roleId}));
+   updateRun(run=>beginAttempt(run,taskId,inputs,currentActor(),{roleBindings,artifacts:d.has("artifactsJson")?parseJsonField(d,"artifactsJson","입력 증거"):[]}),"입력을 고정하고 수행 시도를 시작했습니다.");return;
+  }
+  if(form==="ai-register-result"){updateRun(run=>recordResult(run,taskId,parseJsonField(d,"resultJson","수행 결과"),currentActor()),"결과와 증거를 등록했습니다.");return;}
+  if(form==="ai-dispositions"){updateRun(run=>recordDispositions(run,taskId,parseJsonField(d,"dispositionsJson","지적 판정"),currentActor()),"사람의 지적 판정을 등록했습니다.");return;}
+  if(form==="ai-approval"){updateRun(run=>decideApproval(run,taskId,String(d.get("decision")),currentActor(),String(d.get("reason")||"")),"검토 결정을 기록했습니다.");return;}
+  if(form==="publish-task-outputs"){updateRun(run=>publishOutputs(run,taskId,parseJsonField(d,"outputsJson","발행 출력"),currentActor()),"후속 업무에 전달할 출력을 발행했습니다.");return;}
+  if(form==="task-memo"){const run=selectedRun(),task=run.definitionSnapshot.tasks.find(item=>item.id===taskId);task.memo=String(d.get("memo")||"").trim();run.updatedAt=new Date().toISOString();commit("메모를 저장했습니다.");return;}
+  if(form==="save-run-template"){
+   const run=state.instances.find(item=>item.id===ui.templateRunId)||selectedRun(),workflow=cloneWorkflowAsTemplate(run.definitionSnapshot,String(d.get("name")||""));
+   workflow.description=String(d.get("description")||workflow.description).trim();state.workflows.push(workflow);state.selectedWorkflowId=workflow.id;state.activeView="workflows";ui.templateRunId=null;ui.runEditMode=false;ui.selectedTaskId=workflow.tasks[0]?.id||null;ui.selectedConnection=null;
+   commit("현재 실행 정의를 Workflow 템플릿으로 저장했습니다.");return;
+  }
+  if(form==="reset-task"){updateRun(run=>resetTask(run,taskId,d.get("resetScope")));ui.resetTaskId=null;render();return;}
+  if(form==="workflow"){const w=state.workflows.find(w=>w.id===f.dataset.workflowId);w.name=String(d.get("name")||"").trim();w.description=String(d.get("description")||"").trim();w.owner=String(d.get("owner")||"").trim();w.updatedAt=new Date().toISOString();}
+  if(form==="task"){
+   const runScope=f.dataset.scope==="run",w=runScope?selectedRun().definitionSnapshot:selectedWorkflow(),task=w.tasks.find(task=>task.id===taskId);
+   if(runScope&&Object.hasOwn(task,"executionContract")&&!d.has("contractEnabled"))throw Error("실행 중인 AI 계약은 제거할 수 없습니다. 새 Workflow 정의에서 변경해 주세요.");
+   writeTaskFromForm(task,d);if((w.schemaVersion===undefined||[1,2].includes(w.schemaVersion))&&w.tasks.some(task=>Object.hasOwn(task,"executionContract")))w.schemaVersion=2;synchronizeGeneratedBindings(w);const errors=validateWorkflow(w);if(errors.length)throw Error(errors[0]);
+   w.updatedAt=new Date().toISOString();if(runScope)reconcileSelectedRun(`실행 중 “${task.title}” Task 절차를 수정했습니다.`);ui.editingTaskId=null;
+  }
+  commit("변경사항을 저장했습니다.");
+ }catch(error){state=before;toast(error.message,"error");}
+});
+root.addEventListener("dblclick",e=>{const stateBefore=structuredClone(state);try{const connection=e.target.closest("[data-connection]");if(connection&&structureEditing()){const from=connection.dataset.from,to=connection.dataset.to;if(confirm("이 Task 연결을 삭제할까요?")){removeConnection(from,to);if(state.activeView==="runs")reconcileSelectedRun("실행 중 Task 연결을 삭제했습니다.");ui.selectedConnection=null;commit("Task 연결을 삭제했습니다.")}return}const card=e.target.closest("[data-task-card]");if(card&&structureEditing()&&!e.target.closest(".connection-handle")){clearTimeout(ui.clickTimer);ui.selectedTaskId=card.dataset.taskId;ui.editingTaskId=card.dataset.taskId;render()}}catch(error){state=stateBefore;render();toast(error.message,"error");}});
 root.addEventListener("mousedown",e=>{const endpoint=e.target.closest("[data-reconnect-end]");if(!endpoint||!structureEditing())return;e.preventDefault();e.stopPropagation();const workflow=selectedWorkflow(),from=workflow.tasks.find(item=>item.id===endpoint.dataset.from),to=workflow.tasks.find(item=>item.id===endpoint.dataset.to),canvas=root.querySelector("[data-workflow-canvas]"),svg=canvas.querySelector(".connection-layer"),preview=document.createElementNS("http://www.w3.org/2000/svg","path");preview.setAttribute("class","preview-connection reconnect-preview");preview.setAttribute("marker-end","url(#arrow)");svg.append(preview);ui.reconnectDrag={end:endpoint.dataset.reconnectEnd,fromId:from.id,toId:to.id,from,to,canvas,preview,hover:null};document.body.classList.add("connecting","reconnecting")});
 root.addEventListener("mousedown",e=>{const handle=e.target.closest("[data-connect-output]");if(!handle||!structureEditing())return;e.preventDefault();e.stopPropagation();const workflow=selectedWorkflow(),from=workflow.tasks.find(item=>item.id===handle.dataset.taskId),canvas=root.querySelector("[data-workflow-canvas]"),svg=canvas.querySelector(".connection-layer"),preview=document.createElementNS("http://www.w3.org/2000/svg","path");preview.setAttribute("class","preview-connection");preview.setAttribute("marker-end","url(#arrow)");svg.append(preview);ui.connectionDrag={fromId:from.id,from,canvas,preview,hover:null};document.body.classList.add("connecting")});
 root.addEventListener("mousedown",e=>{const card=e.target.closest("[data-task-card]");if(!card||!structureEditing()||e.target.closest(".subtask-toggle,.connection-handle"))return;e.preventDefault();const task=selectedWorkflow().tasks.find(item=>item.id===card.dataset.taskId);ui.drag={id:task.id,startX:e.clientX,startY:e.clientY,origin:{...task.position},card,moved:false};card.classList.add("dragging")});
 document.addEventListener("mousemove",e=>{if(!ui.drag)return;const dx=(e.clientX-ui.drag.startX)/ui.mapZoom,dy=(e.clientY-ui.drag.startY)/ui.mapZoom;if(Math.abs(dx)+Math.abs(dy)>3)ui.drag.moved=true;const task=selectedWorkflow().tasks.find(item=>item.id===ui.drag.id);task.position={x:Math.max(16,Math.round((ui.drag.origin.x+dx)/16)*16),y:Math.max(16,Math.round((ui.drag.origin.y+dy)/16)*16)};ui.drag.card.style.left=`${task.position.x}px`;ui.drag.card.style.top=`${task.position.y}px`;updateConnectionPaths(task.id)});
 document.addEventListener("mousemove",e=>{if(!ui.reconnectDrag)return;const drag=ui.reconnectDrag,rect=drag.canvas.getBoundingClientRect(),cursor={x:(e.clientX-rect.left)/ui.mapZoom,y:(e.clientY-rect.top)/ui.mapZoom},source={x:drag.from.position.x+230,y:drag.from.position.y+71},destination={x:drag.to.position.x,y:drag.to.position.y+71};drag.preview.setAttribute("d",drag.end==="source"?pathBetweenPoints(cursor,destination):pathBetweenPoints(source,cursor));const target=reconnectDropTarget(e.clientX,e.clientY,drag.end);if(drag.hover&&drag.hover!==target)drag.hover.classList.remove("connection-hover");drag.hover=target||null;if(target)target.classList.add("connection-hover")});
 document.addEventListener("mousemove",e=>{if(!ui.connectionDrag)return;const {canvas,from,preview}=ui.connectionDrag,rect=canvas.getBoundingClientRect(),point={x:(e.clientX-rect.left)/ui.mapZoom,y:(e.clientY-rect.top)/ui.mapZoom};preview.setAttribute("d",previewPath(from.position,point));const target=document.elementFromPoint(e.clientX,e.clientY)?.closest?.("[data-connect-input]");if(ui.connectionDrag.hover&&ui.connectionDrag.hover!==target)ui.connectionDrag.hover.classList.remove("connection-hover");ui.connectionDrag.hover=target||null;if(target&&target.dataset.taskId!==from.id)target.classList.add("connection-hover")});
-document.addEventListener("mouseup",()=>{if(!ui.drag)return;ui.drag.card.classList.remove("dragging");const moved=ui.drag.moved;ui.drag=null;if(moved){commit();setTimeout(()=>toast("Task 위치를 서버에 저장했습니다.","success"),0)}});
-document.addEventListener("mouseup",e=>{if(!ui.reconnectDrag)return;const drag=ui.reconnectDrag,target=reconnectDropTarget(e.clientX,e.clientY,drag.end);drag.hover?.classList.remove("connection-hover");drag.preview.remove();document.body.classList.remove("connecting","reconnecting");ui.reconnectDrag=null;if(!target)return;const targetId=target.dataset.taskId,newFrom=drag.end==="source"?targetId:drag.fromId,newTo=drag.end==="destination"?targetId:drag.toId;if(newFrom===drag.fromId&&newTo===drag.toId)return;if(newFrom===newTo){toast("Task를 자기 자신과 연결할 수 없습니다.","error");return}const workflow=selectedWorkflow(),snapshot=new Map(workflow.tasks.map(task=>[task.id,[...task.dependencies]])),oldTarget=workflow.tasks.find(task=>task.id===drag.toId),newTarget=workflow.tasks.find(task=>task.id===newTo);if(!oldTarget||!newTarget)return;oldTarget.dependencies=oldTarget.dependencies.filter(id=>id!==drag.fromId);const merged=newTarget.dependencies.includes(newFrom);if(!merged)newTarget.dependencies.push(newFrom);if(validateWorkflow(workflow).some(message=>message.includes("순환"))){restoreDependencies(workflow,snapshot);toast("순환 연결은 만들 수 없습니다.","error");return}if(state.activeView==="runs")reconcileSelectedRun("실행 중 Task 연결 관계를 변경했습니다.");ui.selectedConnection={from:newFrom,to:newTo};commit();toast(merged?"기존 연결과 병합하고 원래 화살표를 이동했습니다.":`${drag.end==="source"?"출발":"도착"} Task를 변경했습니다.`,"success")});
-document.addEventListener("mouseup",e=>{if(!ui.connectionDrag)return;const drag=ui.connectionDrag,target=document.elementFromPoint(e.clientX,e.clientY)?.closest?.("[data-connect-input]");drag.hover?.classList.remove("connection-hover");drag.preview.remove();document.body.classList.remove("connecting");ui.connectionDrag=null;if(!target||target.dataset.taskId===drag.fromId)return;const workflow=selectedWorkflow(),task=workflow.tasks.find(item=>item.id===target.dataset.taskId);if(task.dependencies.includes(drag.fromId)){toast("이미 연결된 Task입니다.","error");return}task.dependencies.push(drag.fromId);if(validateWorkflow(workflow).some(message=>message.includes("순환"))){task.dependencies=task.dependencies.filter(id=>id!==drag.fromId);toast("순환 연결은 만들 수 없습니다.","error");return}if(state.activeView==="runs")reconcileSelectedRun("실행 중 Task 연결을 추가했습니다.");ui.selectedConnection={from:drag.fromId,to:task.id};commit();toast("Task 연결을 저장했습니다.","success")});
+document.addEventListener("mouseup",()=>{if(!ui.drag)return;ui.drag.card.classList.remove("dragging");const moved=ui.drag.moved;ui.drag=null;if(moved){commit("Task 위치를 저장했습니다.")}});
+document.addEventListener("mouseup",e=>{if(!ui.reconnectDrag)return;const stateBefore=structuredClone(state);try{const drag=ui.reconnectDrag,target=reconnectDropTarget(e.clientX,e.clientY,drag.end);drag.hover?.classList.remove("connection-hover");drag.preview.remove();document.body.classList.remove("connecting","reconnecting");ui.reconnectDrag=null;if(!target)return;const targetId=target.dataset.taskId,newFrom=drag.end==="source"?targetId:drag.fromId,newTo=drag.end==="destination"?targetId:drag.toId;if(newFrom===drag.fromId&&newTo===drag.toId)return;if(newFrom===newTo){toast("Task를 자기 자신과 연결할 수 없습니다.","error");return}const workflow=selectedWorkflow(),snapshot=new Map(workflow.tasks.map(task=>[task.id,[...task.dependencies]])),oldTarget=workflow.tasks.find(task=>task.id===drag.toId),newTarget=workflow.tasks.find(task=>task.id===newTo);if(!oldTarget||!newTarget)return;oldTarget.dependencies=oldTarget.dependencies.filter(id=>id!==drag.fromId);const merged=newTarget.dependencies.includes(newFrom);if(!merged)newTarget.dependencies.push(newFrom);synchronizeGeneratedBindings(workflow);if(validateWorkflow(workflow).some(message=>/순환|선행|바인딩|재작업/.test(message))){restoreDependencies(workflow,snapshot);toast("순환 관계 또는 입력 바인딩과 맞지 않는 연결입니다.","error");return}if(state.activeView==="runs")reconcileSelectedRun("실행 중 Task 연결 관계를 변경했습니다.");ui.selectedConnection={from:newFrom,to:newTo};commit(merged?"기존 연결과 병합하고 원래 화살표를 이동했습니다.":`${drag.end==="source"?"출발":"도착"} Task를 변경했습니다.`)}catch(error){state=stateBefore;render();toast(error.message,"error");}});
+document.addEventListener("mouseup",e=>{if(!ui.connectionDrag)return;const stateBefore=structuredClone(state);try{const drag=ui.connectionDrag,target=document.elementFromPoint(e.clientX,e.clientY)?.closest?.("[data-connect-input]");drag.hover?.classList.remove("connection-hover");drag.preview.remove();document.body.classList.remove("connecting");ui.connectionDrag=null;if(!target||target.dataset.taskId===drag.fromId)return;const workflow=selectedWorkflow(),task=workflow.tasks.find(item=>item.id===target.dataset.taskId);if(task.dependencies.includes(drag.fromId)){toast("이미 연결된 Task입니다.","error");return}task.dependencies.push(drag.fromId);synchronizeGeneratedBindings(workflow);if(validateWorkflow(workflow).some(message=>/순환|선행|바인딩|재작업/.test(message))){task.dependencies=task.dependencies.filter(id=>id!==drag.fromId);synchronizeGeneratedBindings(workflow);toast("순환 관계 또는 입력 바인딩과 맞지 않는 연결입니다.","error");return}if(state.activeView==="runs")reconcileSelectedRun("실행 중 Task 연결을 추가했습니다.");ui.selectedConnection={from:drag.fromId,to:task.id};commit("Task 연결을 저장했습니다.")}catch(error){state=stateBefore;render();toast(error.message,"error");}});
 root.addEventListener("wheel",e=>{if(!e.ctrlKey||!e.target.closest("[data-zoom-area]"))return;e.preventDefault();setMapZoom(ui.mapZoom+(e.deltaY<0 ? .1 : -.1))},{passive:false});
 function updateConnectionPaths(taskId){const workflow=selectedWorkflow();document.querySelectorAll(`.task-connection[data-from="${taskId}"],.task-connection[data-to="${taskId}"],.connection-hitarea[data-from="${taskId}"],.connection-hitarea[data-to="${taskId}"]`).forEach(path=>{const from=workflow.tasks.find(task=>task.id===path.dataset.from),to=workflow.tasks.find(task=>task.id===path.dataset.to);if(from&&to)path.setAttribute("d",pathData(from.position,to.position))})}
 function reconnectDropTarget(x,y,end){const element=document.elementFromPoint(x,y),port=element?.closest?.(end==="source"?"[data-connect-output]":"[data-connect-input]");if(port)return port;const cards=[...document.querySelectorAll("[data-task-card]")];return cards.reverse().find(card=>{const rect=card.getBoundingClientRect();return x>=rect.left&&x<=rect.right&&y>=rect.top&&y<=rect.bottom})||null}
-function removeConnection(fromId,toId){const task=selectedWorkflow()?.tasks.find(item=>item.id===toId);if(task)task.dependencies=task.dependencies.filter(id=>id!==fromId)}
-function restoreDependencies(workflow,snapshot){workflow.tasks.forEach(task=>task.dependencies=[...(snapshot.get(task.id)||[])])}
-function writeTaskFromForm(task,data){const start=String(data.get("plannedStart")||""),end=String(data.get("plannedEnd")||"");if(start&&end&&start>end)throw Error("예정 종료일은 시작일 이후여야 합니다.");task.plannedStart=start;task.plannedEnd=end;task.memo=String(data.get("memo")||"").trim();task.title=String(data.get("title")||task.title).trim();task.assignee=String(data.get("assignee")||"").trim()||"미지정";task.priority=data.get("priority")||"medium";task.dependencies=data.getAll("dependencies").filter(id=>id!==task.id);task.entry=String(data.get("entry")||"").trim();task.instructions=String(data.get("instructions")||"").trim();task.exit=String(data.get("exit")||"").trim();task.subtasks.forEach(item=>{item.title=String(data.get(`subtask_text_${item.id}`)||item.title).trim();item.required=data.has(`subtask_required_${item.id}`)});task.checklist.forEach(item=>{item.text=String(data.get(`check_text_${item.id}`)||item.text).trim();item.required=data.has(`check_required_${item.id}`)})}
-function syncOpenTaskForm(){const form=root.querySelector('form[data-form="task"]');if(!form)return;const task=taskForScope(form.dataset.scope,form.dataset.taskId);if(task)writeTaskFromForm(task,new FormData(form))}
+function removeConnection(fromId,toId){const task=selectedWorkflow()?.tasks.find(item=>item.id===toId);if(task){const contract=task.executionContract,binding=(contract?.inputBindings||[]).find(item=>item.fromTaskId===fromId);if(binding&&!(contract.inputSchemaRef==="urn:flowline:schema:activity-input:1"&&binding.fromPointer==="/activityResult"&&binding.inputPointer==="/context/upstream/"+fromId))throw Error("입력 바인딩을 먼저 수정한 뒤 선행 연결을 삭제해 주세요.");task.dependencies=task.dependencies.filter(id=>id!==fromId);synchronizeGeneratedBindings(selectedWorkflow());}}
+function restoreDependencies(workflow,snapshot){workflow.tasks.forEach(task=>task.dependencies=[...(snapshot.get(task.id)||[])]);synchronizeGeneratedBindings(workflow)}
+function writeTaskFromForm(task,data){
+ const start=String(data.get("plannedStart")||""),end=String(data.get("plannedEnd")||"");
+ if(start&&end&&start>end)throw Error("예정 종료일은 시작일 이후여야 합니다.");
+ const candidate=structuredClone(task);
+ candidate.plannedStart=start;candidate.plannedEnd=end;candidate.memo=String(data.get("memo")||"").trim();candidate.title=String(data.get("title")||task.title).trim();candidate.assignee=String(data.get("assignee")||"").trim()||"미지정";candidate.priority=data.get("priority")||"medium";candidate.dependencies=data.getAll("dependencies").filter(id=>id!==task.id);candidate.entry=String(data.get("entry")||"").trim();candidate.instructions=String(data.get("instructions")||"").trim();candidate.exit=String(data.get("exit")||"").trim();
+ candidate.subtasks.forEach(item=>{item.title=String(data.get(`subtask_text_${item.id}`)||item.title).trim();item.required=data.has(`subtask_required_${item.id}`);});
+ candidate.checklist.forEach(item=>{item.text=String(data.get(`check_text_${item.id}`)||item.text).trim();item.required=data.has(`check_required_${item.id}`);});
+ if(data.has("planningWbsCode")){
+  const hours=String(data.get("planningEstimatedHours")||"").trim();
+  if(hours&&(!Number.isFinite(Number(hours))||Number(hours)<0))throw Error("예상 공수는 0 이상의 숫자여야 합니다.");
+  candidate.planning={...(candidate.planning||{}),wbsCode:String(data.get("planningWbsCode")||"").trim(),difficulty:String(data.get("planningDifficulty")||"")};
+  if(hours)candidate.planning.estimatedHours=Number(hours);else delete candidate.planning.estimatedHours;
+ }
+ if(data.has("executionContractJson")){
+  if(data.has("contractEnabled")){
+   const contract=parseJsonField(data,"executionContractJson","실행 계약");
+   if(!contract||typeof contract!=="object"||Array.isArray(contract))throw Error("실행 계약은 JSON 객체여야 합니다.");
+   contract.mode=String(data.get("contractMode")||contract.mode||"assisted");
+   contract.approvalPolicy={...(contract.approvalPolicy||{}),requiredRoleId:String(data.get("contractReviewerRole")||contract.approvalPolicy?.requiredRoleId||"reviewer")};
+   if(candidate.planning?.wbsCode)contract.traceability={...(contract.traceability||{}),wbsId:candidate.planning.wbsCode};
+   candidate.executionContract=contract;
+  }else delete candidate.executionContract;
+ }
+ for(const key of Object.keys(task))if(!Object.hasOwn(candidate,key))delete task[key];
+ Object.assign(task,candidate);
+}
+function syncOpenTaskForm(){const form=root.querySelector('form[data-form="task"]');if(!form)return;const task=taskForScope(form.dataset.scope,form.dataset.taskId);if(task){const data=new FormData(form);if(form.dataset.scope==="run"&&Object.hasOwn(task,"executionContract")&&!data.has("contractEnabled"))throw Error("실행 중인 AI 계약은 제거할 수 없습니다.");writeTaskFromForm(task,data);synchronizeGeneratedBindings(form.dataset.scope==="run"?selectedRun().definitionSnapshot:selectedWorkflow());}}
 function taskForScope(scope,taskId){const workflow=scope==="run"?selectedRun()?.definitionSnapshot:selectedWorkflow();return workflow?.tasks.find(task=>task.id===taskId)}
 function selectedRun(){return state.instances.find(item=>item.id===state.selectedInstanceId)||state.instances[0]}
 function reconcileSelectedRun(message){const index=state.instances.findIndex(item=>item.id===selectedRun()?.id);if(index>=0)state.instances[index]=reconcileInstanceStructure(state.instances[index],message)}
 function structureEditing(){return state.activeView==="workflows"||(state.activeView==="runs"&&ui.runEditMode)}
-function setMapZoom(value){ui.mapZoom=Math.min(1.6,Math.max(.4,Math.round(value*10)/10));render()}function selectedWorkflow(){if(state.activeView==="runs"&&ui.runEditMode)return selectedRun()?.definitionSnapshot;return state.workflows.find(w=>w.id===state.selectedWorkflowId)||state.workflows[0]}function updateRun(fn){const i=state.instances.findIndex(x=>x.id===state.selectedInstanceId);state.instances[i]=fn(state.instances[i]);commit()}render();window.FlowlineCompatibility.markStartupComplete();
+function setMapZoom(value){ui.mapZoom=Math.min(1.6,Math.max(.4,Math.round(value*10)/10));render()}function selectedWorkflow(){if(state.activeView==="runs"&&ui.runEditMode)return selectedRun()?.definitionSnapshot;return state.workflows.find(w=>w.id===state.selectedWorkflowId)||state.workflows[0]}function updateRun(fn,message){const run=selectedRun();if(!run)throw Error("실행 건을 선택해 주세요.");const i=state.instances.findIndex(x=>x.id===run.id);state.instances[i]=fn(run);return commit(message)}render();window.FlowlineCompatibility.markStartupComplete();
 }).catch(error=>window.FlowlineCompatibility.showStartupError(error));
 
 })();

@@ -1,0 +1,75 @@
+{
+  "schemaVersion": 1,
+  "simulation": true,
+  "summary": "경계 초과 후보 1건과 버퍼 소유권 확인 후보 1건을 제안합니다.",
+  "coverage": {
+    "reviewedFiles": [
+      "src/frame_parser.c",
+      "src/frame_receiver.cpp",
+      "include/frame_parser.h"
+    ],
+    "unreviewedFiles": [],
+    "requirementIds": [
+      "REQ-COPY-001",
+      "REQ-RX-002"
+    ]
+  },
+  "findings": [
+    {
+      "candidateId": "AI-1",
+      "category": "memory_safety",
+      "severity": "high",
+      "location": {
+        "sourceArtifactId": "source-c-v1",
+        "path": "src/frame_parser.c",
+        "symbol": "copy_payload",
+        "lineStart": 8,
+        "lineEnd": 9
+      },
+      "claim": "i <= len으로 반복하여 len + 1 바이트에 접근합니다. len == capacity에서는 버퍼 경계를 벗어날 수 있고 len == 0에서도 1바이트를 기록합니다.",
+      "ruleRefs": [
+        "DEMO-BOUNDS-001"
+      ],
+      "requirementRefs": [
+        "REQ-COPY-001"
+      ],
+      "evidenceRefs": [
+        "source-c-v1",
+        "requirements-v1",
+        "boundary-v1"
+      ],
+      "uncertainty": "low",
+      "suggestedAction": "반복 조건을 i < len으로 수정하고 0/최대/초과 길이를 다시 확인합니다."
+    },
+    {
+      "candidateId": "AI-2",
+      "category": "concurrency",
+      "severity": "info",
+      "location": {
+        "sourceArtifactId": "source-cpp-v1",
+        "path": "src/frame_receiver.cpp",
+        "symbol": "FrameReceiver::receive",
+        "lineStart": 6,
+        "lineEnd": 7
+      },
+      "claim": "동일 인스턴스를 ISR과 Task가 공유하는 경우 payload_ 경쟁 가능성을 확인해야 합니다. 공유 여부는 이 코드만으로 확정할 수 없습니다.",
+      "ruleRefs": [
+        "DEMO-OWNER-001"
+      ],
+      "requirementRefs": [
+        "REQ-RX-002"
+      ],
+      "evidenceRefs": [
+        "source-cpp-v1",
+        "design-v1"
+      ],
+      "uncertainty": "high",
+      "suggestedAction": "소유권 설계와 실제 호출 경로를 사람이 확인합니다."
+    }
+  ],
+  "recommendation": "request_changes",
+  "limitations": [
+    "모든 분석 결과는 합성 예시입니다.",
+    "하드웨어 타이밍·WCET·정식 단위시험·전체 MISRA 준수 여부는 판정하지 않았습니다."
+  ]
+}

@@ -1,0 +1,414 @@
+{
+  "schemaVersion": 2,
+  "id": "wf-embedded-peer-review",
+  "name": "임베디드 C/C++ 동료 검토 실증",
+  "description": "합성 코드와 모의 결과로 AI Native 실행 계약 및 승인 흐름을 설명하는 예시. 실제 제품 분석 결과가 아니다.",
+  "owner": "EPG / SW 품질",
+  "version": 1,
+  "createdAt": "2026-11-28T08:30:00+09:00",
+  "updatedAt": "2026-11-28T08:30:00+09:00",
+  "tasks": [
+    {
+      "id": "task-baseline",
+      "title": "코드 및 검토 기준선 확정",
+      "assignee": "담당 역할에 따라 지정",
+      "priority": "high",
+      "dependencies": [],
+      "entry": "요구사항·설계·검토 대상 코드를 식별할 수 있음",
+      "instructions": "작성자가 코드, 헤더, 빌드 구성, 요구사항·설계·규칙 카탈로그를 고정하고 검토 입력을 발행한다.",
+      "exit": "필수 항목 완료 및 publishedOutputs에 기준선 발행",
+      "subtasks": [],
+      "checklist": [
+        {
+          "id": "check-baseline",
+          "text": "코드·문서·빌드 설정의 버전과 해시를 확인하였다",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "task-review",
+      "title": "임베디드 C/C++ 동료 검토",
+      "assignee": "담당 역할에 따라 지정",
+      "priority": "high",
+      "dependencies": [
+        "task-baseline"
+      ],
+      "entry": "선행 기준선 완료 및 검토 입력 계약 충족",
+      "instructions": "허용 도구로 사전검사, AI가 검토 후보를 작성하고 작성자와 다른 동료가 판단·승인한다.",
+      "exit": "필수 Subtask·체크, 입력/출력, 검증·증거 및 현재 결과에 대한 사람 승인이 모두 유효함",
+      "subtasks": [
+        {
+          "id": "sub-static",
+          "title": "정적분석 수행 결과 확인",
+          "required": true
+        },
+        {
+          "id": "sub-boundary",
+          "title": "경계값 검토 증거 확인",
+          "required": true
+        },
+        {
+          "id": "sub-ai",
+          "title": "AI 사전검토 초안 확인",
+          "required": true
+        },
+        {
+          "id": "sub-human",
+          "title": "동료의 최종 검토 수행",
+          "required": true
+        }
+      ],
+      "checklist": [
+        {
+          "id": "check-requirements",
+          "text": "요구사항과 구현의 대응을 확인하였다",
+          "required": true
+        },
+        {
+          "id": "check-findings",
+          "text": "모든 지적 후보를 사람 검토자가 판정하였다",
+          "required": true
+        },
+        {
+          "id": "check-evidence",
+          "text": "검토 범위와 제한 및 증거를 확인하였다",
+          "required": true
+        }
+      ],
+      "executionContract": {
+        "contractVersion": "1.0.0",
+        "purpose": "승인된 기준선에 대해 임베디드 C/C++ 코드의 요구사항 일치, 경계값, 메모리 및 소유권을 검토하고 사람이 승인한다.",
+        "mode": "assisted",
+        "inputSchemaRef": "urn:flowline:schema:review-input:1",
+        "outputSchemaRef": "urn:flowline:schema:review-output:1",
+        "inputBindings": [
+          {
+            "inputPointer": "",
+            "fromTaskId": "task-baseline",
+            "fromPointer": "/reviewInput"
+          }
+        ],
+        "roles": [
+          {
+            "roleId": "author",
+            "kind": "human",
+            "autonomyTier": null,
+            "capabilities": [
+              "publish_baseline",
+              "modify_source",
+              "answer_findings"
+            ]
+          },
+          {
+            "roleId": "reviewer",
+            "kind": "human",
+            "autonomyTier": null,
+            "capabilities": [
+              "adjudicate_findings",
+              "approve_review",
+              "request_rework"
+            ]
+          },
+          {
+            "roleId": "aiReviewer",
+            "kind": "ai",
+            "autonomyTier": "T2",
+            "capabilities": [
+              "read_bound_inputs",
+              "propose_findings",
+              "draft_report"
+            ]
+          },
+          {
+            "roleId": "runner",
+            "kind": "service",
+            "autonomyTier": "T3",
+            "capabilities": [
+              "invoke_allowlisted_tools",
+              "record_receipts",
+              "write_evidence"
+            ]
+          }
+        ],
+        "steps": [
+          {
+            "stepId": "step-static",
+            "title": "고정된 빌드 설정으로 정적분석",
+            "kind": "deterministic",
+            "roleId": "runner",
+            "dependsOn": [],
+            "toolId": "static-analysis",
+            "subtaskId": "sub-static"
+          },
+          {
+            "stepId": "step-boundary",
+            "title": "검토용 경계값 재현 확인",
+            "kind": "deterministic",
+            "roleId": "runner",
+            "dependsOn": [],
+            "toolId": "boundary-check",
+            "subtaskId": "sub-boundary"
+          },
+          {
+            "stepId": "step-ai",
+            "title": "요구사항과 코드 사전검토 초안",
+            "kind": "ai",
+            "roleId": "aiReviewer",
+            "dependsOn": [
+              "step-static",
+              "step-boundary"
+            ],
+            "toolId": "ai-review",
+            "subtaskId": "sub-ai"
+          },
+          {
+            "stepId": "step-human",
+            "title": "동료의 지적 판정 및 최종 승인",
+            "kind": "human",
+            "roleId": "reviewer",
+            "dependsOn": [
+              "step-ai"
+            ],
+            "toolId": null,
+            "subtaskId": "sub-human"
+          }
+        ],
+        "toolPolicy": {
+          "allowedTools": [
+            {
+              "toolId": "static-analysis",
+              "adapterVersion": "1.0.0",
+              "requestSchemaRef": "urn:flowline:schema:tool-request:1",
+              "resultSchemaRef": "urn:flowline:schema:tool-result:1",
+              "effects": [
+                "read_source",
+                "write_evidence"
+              ],
+              "timeoutSeconds": 120,
+              "maxAttempts": 2,
+              "allowedRoleIds": [
+                "runner"
+              ]
+            },
+            {
+              "toolId": "boundary-check",
+              "adapterVersion": "1.0.0",
+              "requestSchemaRef": "urn:flowline:schema:tool-request:1",
+              "resultSchemaRef": "urn:flowline:schema:tool-result:1",
+              "effects": [
+                "read_source",
+                "write_evidence"
+              ],
+              "timeoutSeconds": 120,
+              "maxAttempts": 2,
+              "allowedRoleIds": [
+                "runner"
+              ]
+            },
+            {
+              "toolId": "ai-review",
+              "adapterVersion": "1.0.0",
+              "requestSchemaRef": "urn:flowline:schema:tool-request:1",
+              "resultSchemaRef": "urn:flowline:schema:review-output:1",
+              "effects": [
+                "read_source",
+                "write_evidence"
+              ],
+              "timeoutSeconds": 180,
+              "maxAttempts": 2,
+              "allowedRoleIds": [
+                "runner"
+              ]
+            }
+          ],
+          "network": "none",
+          "writeScope": "evidence_only",
+          "credentialsLocation": "runner_secret_store"
+        },
+        "gates": [
+          {
+            "gateId": "G-INPUT",
+            "stage": "entry",
+            "validator": "review.input_schema",
+            "validatorVersion": "1.0.0",
+            "required": true,
+            "params": {}
+          },
+          {
+            "gateId": "G-BASELINE",
+            "stage": "entry",
+            "validator": "review.baseline_binding",
+            "validatorVersion": "1.0.0",
+            "required": true,
+            "params": {
+              "requireCleanWorkingTree": true
+            }
+          },
+          {
+            "gateId": "G-ROLES",
+            "stage": "entry",
+            "validator": "review.actor_capabilities",
+            "validatorVersion": "1.0.0",
+            "required": true,
+            "params": {
+              "requiredRoleIds": [
+                "author",
+                "reviewer",
+                "aiReviewer",
+                "runner"
+              ]
+            }
+          },
+          {
+            "gateId": "G-OUTPUT",
+            "stage": "validation",
+            "validator": "review.output_schema",
+            "validatorVersion": "1.0.0",
+            "required": true,
+            "params": {}
+          },
+          {
+            "gateId": "G-TOOLS",
+            "stage": "validation",
+            "validator": "review.tool_receipts",
+            "validatorVersion": "1.0.0",
+            "required": true,
+            "params": {
+              "requiredToolIds": [
+                "static-analysis",
+                "boundary-check",
+                "ai-review"
+              ]
+            }
+          },
+          {
+            "gateId": "G-COVERAGE",
+            "stage": "validation",
+            "validator": "review.coverage_complete",
+            "validatorVersion": "1.0.0",
+            "required": true,
+            "params": {}
+          },
+          {
+            "gateId": "G-BOUNDARY",
+            "stage": "validation",
+            "validator": "review.boundary_cases_pass",
+            "validatorVersion": "1.0.0",
+            "required": true,
+            "params": {
+              "requiredCaseIds": [
+                "len-0",
+                "len-capacity",
+                "len-over-capacity"
+              ],
+              "rejectUnknownCases": true
+            }
+          },
+          {
+            "gateId": "G-FINDINGS",
+            "stage": "validation",
+            "validator": "review.findings_disposition",
+            "validatorVersion": "1.0.0",
+            "required": true,
+            "params": {
+              "blockingSeverities": [
+                "critical",
+                "high"
+              ],
+              "requireEveryCandidateDisposition": true,
+              "requireAllSourceFindings": true,
+              "includePreviousUnresolved": true
+            }
+          },
+          {
+            "gateId": "G-EVIDENCE",
+            "stage": "exit",
+            "validator": "review.evidence_integrity",
+            "validatorVersion": "1.0.0",
+            "required": true,
+            "params": {}
+          },
+          {
+            "gateId": "G-SEPARATION",
+            "stage": "exit",
+            "validator": "review.author_reviewer_separation",
+            "validatorVersion": "1.0.0",
+            "required": true,
+            "params": {}
+          },
+          {
+            "gateId": "G-ASSURANCE",
+            "stage": "exit",
+            "validator": "review.execution_assurance",
+            "validatorVersion": "1.0.0",
+            "required": true,
+            "params": {
+              "allowSimulationOnlyInMode": "demonstration"
+            }
+          }
+        ],
+        "approvalPolicy": {
+          "requiredRoleId": "reviewer",
+          "quorum": 1,
+          "distinctFromRoles": [
+            "author"
+          ],
+          "humanOnly": true,
+          "subjectVersion": 1,
+          "allowBlockingDeviation": false
+        },
+        "reworkPolicy": {
+          "targetTaskId": "task-baseline",
+          "resetScope": "downstream",
+          "maxAttempts": 3,
+          "onExhausted": "human_escalation"
+        },
+        "evidencePolicy": {
+          "requiredKinds": [
+            "source",
+            "requirements",
+            "design",
+            "rule_profile",
+            "build_context",
+            "compile_commands",
+            "static_report",
+            "boundary_report",
+            "ai_output",
+            "review_record"
+          ],
+          "immutable": true,
+          "contentHash": "sha256",
+          "jsonCanonicalization": "RFC8785"
+        },
+        "traceability": {
+          "wbsId": "SW.3.2.PEER_REVIEW",
+          "requirementRefs": [
+            "REQ-COPY-001",
+            "REQ-RX-002"
+          ]
+        }
+      }
+    },
+    {
+      "id": "task-unit-test",
+      "title": "정식 단위시험 수행",
+      "assignee": "담당 역할에 따라 지정",
+      "priority": "high",
+      "dependencies": [
+        "task-review"
+      ],
+      "entry": "현재 기준선에 대한 동료 검토 승인 완료",
+      "instructions": "승인된 코드에 대해 별도 단위시험 절차와 시험 설계를 수행한다. 동료 검토용 경계값 확인은 이 업무를 대체하지 않는다.",
+      "exit": "단위시험 절차에서 정한 필수 항목 완료",
+      "subtasks": [],
+      "checklist": [
+        {
+          "id": "check-unit",
+          "text": "단위시험 결과와 요구사항 추적을 검토하였다",
+          "required": true
+        }
+      ]
+    }
+  ]
+}

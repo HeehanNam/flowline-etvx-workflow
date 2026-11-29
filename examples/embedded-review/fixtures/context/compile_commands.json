@@ -1,0 +1,26 @@
+[
+  {
+    "directory": "/demo/readonly-source",
+    "file": "src/frame_parser.c",
+    "arguments": [
+      "demo-cc",
+      "-std=c99",
+      "-DDEMO_REVIEW=1",
+      "-Iinclude",
+      "-c",
+      "src/frame_parser.c"
+    ]
+  },
+  {
+    "directory": "/demo/readonly-source",
+    "file": "src/frame_receiver.cpp",
+    "arguments": [
+      "demo-cxx",
+      "-std=c++17",
+      "-DDEMO_REVIEW=1",
+      "-Iinclude",
+      "-c",
+      "src/frame_receiver.cpp"
+    ]
+  }
+]

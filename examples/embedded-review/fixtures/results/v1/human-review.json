@@ -1,0 +1,58 @@
+[
+  {
+    "findingId": "F-001",
+    "candidateId": "AI-1",
+    "originAttemptId": "attempt-review-1",
+    "severity": "high",
+    "decision": "confirmed_defect",
+    "sourceFindingRefs": [
+      {
+        "artifactId": "static-v1",
+        "kind": "tool_diagnostic",
+        "itemId": "D-001"
+      },
+      {
+        "artifactId": "ai-output-v1",
+        "kind": "ai_candidate",
+        "itemId": "AI-1"
+      }
+    ],
+    "actorId": "demo-reviewer",
+    "roleId": "reviewer",
+    "at": "2026-11-28T09:20:00+09:00",
+    "rationale": "len + 1 접근이 요구사항에 위배되므로 수정이 필요합니다.",
+    "evidenceRefs": [
+      "source-c-v1",
+      "requirements-v1"
+    ],
+    "verificationEvidenceRefs": [],
+    "identityAssurance": "demo"
+  },
+  {
+    "findingId": "F-002",
+    "candidateId": "AI-2",
+    "originAttemptId": "attempt-review-1",
+    "severity": "info",
+    "decision": "false_positive",
+    "actorId": "demo-reviewer",
+    "roleId": "reviewer",
+    "at": "2026-11-28T09:21:00+09:00",
+    "sourceFindingRefs": [
+      {
+        "artifactId": "ai-output-v1",
+        "kind": "ai_candidate",
+        "itemId": "AI-2"
+      }
+    ],
+    "rationale": "DEMO-DES-1의 Rx Task 단독 소유와 별도 queue 인계 조건을 검토했습니다. 이 합성 범위에서 ISR 공유를 전제로 한 후보는 적용되지 않습니다.",
+    "evidenceRefs": [
+      "source-cpp-v1",
+      "design-v1",
+      "requirements-v1"
+    ],
+    "verificationEvidenceRefs": [
+      "design-v1"
+    ],
+    "identityAssurance": "demo"
+  }
+]

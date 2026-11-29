@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "simulation": true,
+  "toolId": "boundary-check",
+  "status": "succeeded",
+  "configurationDigest": "a7bbf42d777a0ba0ded90575409720d5c4238ef5eb2e3b4402fa4e635110af9d",
+  "cases": [
+    {
+      "caseId": "len-0",
+      "expected": "Write zero bytes",
+      "result": "pass",
+      "observation": "Constructed fixture outcome; no executable was run."
+    },
+    {
+      "caseId": "len-capacity",
+      "expected": "Copy exactly capacity bytes within bounds",
+      "result": "pass",
+      "observation": "Constructed fixture outcome; no executable was run."
+    },
+    {
+      "caseId": "len-over-capacity",
+      "expected": "Return -2 without writing",
+      "result": "pass",
+      "observation": "Constructed fixture outcome; no executable was run."
+    }
+  ],
+  "limitations": [
+    "Synthetic outcome for workflow demonstration; not a real unit-test result."
+  ]
+}

@@ -1,0 +1,3 @@
+SYNTHETIC REQUIREMENTS / DEMO-REQ-1
+REQ-COPY-001: For non-null valid non-overlapping buffers, copy exactly len bytes when len <= capacity. Write no byte when len == 0. Reject len > capacity without writing. Source provides at least len readable bytes.
+REQ-RX-002: FrameReceiver and payload_ are owned exclusively by the Rx task. Interrupt code transfers a separate message by queue and never accesses payload_.
