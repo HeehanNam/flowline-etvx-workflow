@@ -127,6 +127,7 @@ function createTask(input = {}) {
     memo: input.memo || "",
     priority: input.priority || "medium",
     dependencies: input.dependencies || [],
+    optionalDependencies: input.optionalDependencies || [],
     position: input.position || null,
     subtasks: input.subtasks || [],
     checklist: input.checklist || []
@@ -141,6 +142,18 @@ function createSubtask(title = "", required = true) {
   return { id: createId("subtask"), title: title.trim() || "새 Subtask", required };
 }
 
+function requiredDependencies(task) {
+  return (task.dependencies || []).filter(id => !(task.optionalDependencies || []).includes(id));
+}
+
+function duplicateTask(source) {
+  return { ...structuredClone(source), id: createId("task"), title: `${source.title} · 복사본`,
+    optionalDependencies: [...(source.optionalDependencies || [])],
+    position: { x: (source.position?.x || 80) + 50, y: (source.position?.y || 90) + 180 },
+    subtasks: (source.subtasks || []).map(item => createSubtask(item.title, item.required)),
+    checklist: (source.checklist || []).map(item => createChecklistItem(item.text, item.required)) };
+}
+
 function normalizeState(state) {
   state.workflows.forEach(workflow => {
     const levels = new Map();
@@ -152,6 +165,7 @@ function normalizeState(state) {
     };
     workflow.tasks.forEach(levelOf);
     workflow.tasks.forEach((task, index) => {
+    task.optionalDependencies = (task.optionalDependencies || []).filter(id => (task.dependencies || []).includes(id));
     task.plannedStart ||= ""; task.plannedEnd ||= ""; task.memo ||= "";
     if (!task.priority) task.priority = "medium";
     if (!task.subtasks) task.subtasks = [];
@@ -164,6 +178,7 @@ function normalizeState(state) {
   });});
   state.instances.forEach(instance => {
     instance.definitionSnapshot.tasks.forEach((task, index) => {
+      task.optionalDependencies = (task.optionalDependencies || []).filter(id => (task.dependencies || []).includes(id));
       task.plannedStart ||= ""; task.plannedEnd ||= ""; task.memo ||= "";
     if (!task.priority) task.priority = "medium";
       if (!task.subtasks) task.subtasks = [];
@@ -203,12 +218,13 @@ function validateWorkflow(workflow) {
   return errors;
 }
 
-__flowlineModules["domain/workflowModel"] = { createWorkflow, createTask, createChecklistItem, createSubtask, normalizeState, validateWorkflow };
+__flowlineModules["domain/workflowModel"] = { createWorkflow, createTask, createChecklistItem, createSubtask, requiredDependencies, duplicateTask, normalizeState, validateWorkflow };
 })();
 
 // domain/workflowEngine.js
 (function () {
 const { createId } = __flowlineModules["utils/id"];
+const { requiredDependencies } = __flowlineModules["domain/workflowModel"];
 const now = () => new Date().toISOString();
 const event = (type, message) => ({ id: createId("event"), at: now(), type, message });
 
@@ -218,7 +234,7 @@ function startInstance(workflow, name) {
     id: createId("run"), workflowId: workflow.id, workflowVersion: workflow.version,
     name: name && name.trim() || `${workflow.name} 실행`, status: "active", createdAt,
     updatedAt: createdAt, completedAt: null, definitionSnapshot: structuredClone(workflow),
-    tasks: workflow.tasks.map(task => ({ taskId: task.id, status: task.dependencies.length ? "blocked" : "ready", startedAt: null, completedAt: null, subtasks: task.subtasks.map(item => ({ itemId: item.id, completed: false })), checklist: task.checklist.map(item => ({ itemId: item.id, checked: false })) })),
+    tasks: workflow.tasks.map(task => ({ taskId: task.id, status: requiredDependencies(task).length ? "blocked" : "ready", startedAt: null, completedAt: null, subtasks: task.subtasks.map(item => ({ itemId: item.id, completed: false })), checklist: task.checklist.map(item => ({ itemId: item.id, checked: false })) })),
     history: [event("instance_started", `“${workflow.name}” 실행을 시작했습니다.`)]
   };
 }
@@ -261,7 +277,7 @@ function toggleSubtask(instance, taskId, itemId, actor) {
 function unlockEligibleTasks(instance) {
   instance.tasks.filter(task => task.status === "blocked").forEach(runTask => {
     const definition = getTaskDefinition(instance, runTask.taskId);
-    const ready = definition.dependencies.every(id => { const task = instance.tasks.find(item => item.taskId === id); return task && task.status === "completed"; });
+    const ready = requiredDependencies(definition).every(id => { const task = instance.tasks.find(item => item.taskId === id); return task && task.status === "completed"; });
     if (ready) runTask.status = "ready";
   });
 }
@@ -281,7 +297,7 @@ function connectedTaskIds(instance, taskId) {
   while (changed) {
     changed = false;
     instance.definitionSnapshot.tasks.forEach(definition => {
-      if (!result.has(definition.id) && definition.dependencies.some(id => result.has(id))) {
+      if (!result.has(definition.id) && requiredDependencies(definition).some(id => result.has(id))) {
         result.add(definition.id); changed = true;
       }
     });
@@ -303,7 +319,7 @@ function resetTask(instance, taskId, scope = "task") {
   });
   next.tasks.filter(task => targetIds.has(task.taskId)).forEach(task => {
     const definition = getTaskDefinition(next, task.taskId);
-    task.status = definition.dependencies.every(id => { const parent = next.tasks.find(item => item.taskId === id); return parent && parent.status === "completed"; }) ? "ready" : "blocked";
+    task.status = requiredDependencies(definition).every(id => { const parent = next.tasks.find(item => item.taskId === id); return parent && parent.status === "completed"; }) ? "ready" : "blocked";
   });
   next.status = "active";
   next.completedAt = null;
@@ -329,7 +345,7 @@ function reconcileInstanceStructure(instance, message = "실행 중 Workflow 절
   next.tasks.forEach(task => {
     if (task.status === "completed") return;
     const definition = getTaskDefinition(next, task.taskId);
-    const eligible = definition.dependencies.every(id => { const parent = next.tasks.find(item => item.taskId === id); return parent && parent.status === "completed"; });
+    const eligible = requiredDependencies(definition).every(id => { const parent = next.tasks.find(item => item.taskId === id); return parent && parent.status === "completed"; });
     if (!eligible) task.status = "blocked";
     else if (task.status !== "in_progress") task.status = "ready";
   });
@@ -430,6 +446,7 @@ function cloneWorkflowAsTemplate(source, name = source.name) {
       ...structuredClone(task),
       id: taskIds.get(task.id),
       dependencies: (task.dependencies || []).map(id => taskIds.get(id)).filter(Boolean),
+      optionalDependencies: (task.optionalDependencies || []).filter(id => (task.dependencies || []).includes(id)).map(id => taskIds.get(id)).filter(Boolean),
       position: task.position ? { ...task.position } : null,
       subtasks: (task.subtasks || []).map(item => ({ ...structuredClone(item), id: createId("subtask") })),
       checklist: (task.checklist || []).map(item => ({ ...structuredClone(item), id: createId("check") }))
@@ -495,14 +512,14 @@ const labels={blocked:"진입 대기",ready:"수행 가능",in_progress:"진행 
 const priorities={low:"낮음",medium:"보통",high:"높음",critical:"긴급"};
 const CARD_WIDTH=230, CARD_HEIGHT=142, ENDPOINT_OFFSET=20;
 
-function workflowMap(workflow,instance=null,selected=null,expandedIds=[],zoom=1,selectedConnection=null){
+function workflowMap(workflow,instance=null,selected=null,expandedIds=[],zoom=1,selectedConnection=null,canvasHeight){
  if(!workflow||!workflow.tasks.length)return `<div class="empty"><span>◇</span><strong>아직 Task가 없습니다</strong><p>첫 Task를 추가해 흐름을 만들어 보세요.</p></div>`;
  const width=Math.max(1100,...workflow.tasks.map(task=>task.position.x+CARD_WIDTH+180));
  const height=Math.max(620,...workflow.tasks.map(task=>task.position.y+CARD_HEIGHT+(expandedIds.includes(task.id)?task.subtasks.length*44+70:80)));
  const paths=workflow.tasks.flatMap(task=>task.dependencies.map(parentId=>connectionPath(workflow,parentId,task.id,selectedConnection))).join("");
  const endpoints=!instance&&selectedConnection?connectionEndpoints(workflow,selectedConnection):"";
  const inspector=!instance&&selectedConnection?connectionInspector(workflow,selectedConnection):"";
- return `<div class="mindmap-wrap free-canvas-wrap" data-zoom-area><div class="map-zoom-controls"><button data-action="map-zoom-out" title="축소">−</button><strong>${Math.round(zoom*100)}%</strong><button data-action="map-zoom-in" title="확대">＋</button><i></i><button class="zoom-text" data-action="map-zoom-reset">100%</button><button class="zoom-text" data-action="map-zoom-fit">화면 맞춤</button></div>${inspector}<div class="workflow-canvas" data-workflow-canvas style="--map-zoom:${zoom};width:${width}px;height:${height}px"><svg class="connection-layer" width="${width}" height="${height}" aria-label="Task 연결선"><defs><marker id="arrow" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L8,3 z"></path></marker></defs>${paths}${endpoints}</svg>${workflow.tasks.map((task,index)=>taskNode(task,workflow,instance,selected,expandedIds,index)).join("")}</div></div>`;
+ return `<div class="map-frame" style="--canvas-height:${canvasHeight ?? 760}px"><div class="mindmap-wrap free-canvas-wrap" data-zoom-area><div class="map-zoom-controls"><button data-action="map-zoom-out" title="축소">−</button><strong>${Math.round(zoom*100)}%</strong><button data-action="map-zoom-in" title="확대">＋</button><i></i><button class="zoom-text" data-action="map-zoom-reset">100%</button><button class="zoom-text" data-action="map-zoom-fit">화면 맞춤</button></div>${inspector}<div class="workflow-canvas" data-workflow-canvas style="--map-zoom:${zoom};width:${width}px;height:${height}px"><svg class="connection-layer" width="${width}" height="${height}" aria-label="Task 연결선"><defs><marker id="arrow" markerWidth="9" markerHeight="9" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L8,3 z"></path></marker></defs>${paths}${endpoints}</svg>${workflow.tasks.map((task,index)=>taskNode(task,workflow,instance,selected,expandedIds,index)).join("")}</div></div><div class="canvas-resize-handle" data-map-resize role="separator" tabindex="0" aria-orientation="horizontal" aria-label="캔버스 높이 조절" aria-valuemin="420" aria-valuemax="1500" aria-valuenow="${canvasHeight ?? 760}" title="아래쪽 테두리를 드래그해 높이 조절"></div></div>`;
 }
 
 function connectionPath(workflow,fromId,toId,selectedConnection){
@@ -510,53 +527,77 @@ function connectionPath(workflow,fromId,toId,selectedConnection){
  if(!from||!to)return "";
  const selected=selectedConnection&&selectedConnection.from===fromId&&selectedConnection.to===toId;
  const path=pathData(from.position,to.position);
- return `<path class="connection-hitarea" data-connection data-action="select-connection" data-from="${fromId}" data-to="${toId}" d="${path}"><title>${escapeHtml(from.title)} → ${escapeHtml(to.title)} · 클릭하여 조정</title></path><path class="task-connection ${selected?"selected":""}" data-connection data-action="select-connection" data-from="${fromId}" data-to="${toId}" d="${path}" marker-end="url(#arrow)" tabindex="0"><title>${escapeHtml(from.title)} → ${escapeHtml(to.title)} · 클릭하여 조정</title></path>`;
+ return `<path class="connection-hitarea" data-connection data-action="select-connection" data-from="${fromId}" data-to="${toId}" d="${path}"><title>${escapeHtml(from.title)} → ${escapeHtml(to.title)} · 클릭하여 조정</title></path><path class="task-connection ${(to.optionalDependencies||[]).includes(fromId)?"optional":""} ${selected?"selected":""}" data-connection data-action="select-connection" data-from="${fromId}" data-to="${toId}" d="${path}" marker-end="url(#arrow)" tabindex="0"><title>${escapeHtml(from.title)} → ${escapeHtml(to.title)} · 클릭하여 조정</title></path>`;
 }
 
 function connectionEndpoints(workflow,connection){
  const from=workflow.tasks.find(task=>task.id===connection.from),to=workflow.tasks.find(task=>task.id===connection.to);
  if(!from||!to)return "";
- return `<g class="connection-endpoints"><circle class="connection-endpoint source" data-reconnect-end="source" data-from="${from.id}" data-to="${to.id}" cx="${from.position.x+CARD_WIDTH+ENDPOINT_OFFSET}" cy="${from.position.y+CARD_HEIGHT/2}" r="11"><title>출발 Task 변경 · 다른 Task 영역에 놓기</title></circle><circle class="connection-endpoint destination" data-reconnect-end="destination" data-from="${from.id}" data-to="${to.id}" cx="${to.position.x-ENDPOINT_OFFSET}" cy="${to.position.y+CARD_HEIGHT/2}" r="11"><title>도착 Task 변경 · 다른 Task 영역에 놓기</title></circle></g>`;
+ const { source, destination } = connectionRoute(from.position, to.position);
+ return `<g class="connection-endpoints"><circle class="connection-endpoint source" data-reconnect-end="source" data-from="${from.id}" data-to="${to.id}" cx="${source.x}" cy="${source.y}" r="11"><title>출발 Task 변경 · 다른 Task 영역에 놓기</title></circle><circle class="connection-endpoint destination" data-reconnect-end="destination" data-from="${from.id}" data-to="${to.id}" cx="${destination.x}" cy="${destination.y}" r="11"><title>도착 Task 변경 · 다른 Task 영역에 놓기</title></circle></g>`;
 }
 
 function connectionInspector(workflow,connection){
  const from=workflow.tasks.find(task=>task.id===connection.from),to=workflow.tasks.find(task=>task.id===connection.to);
  if(!from||!to)return "";
- return `<div class="connection-inspector"><span class="connection-swatch">↗</span><div><small>SELECTED CONNECTION</small><strong>${escapeHtml(from.title)} <b>→</b> ${escapeHtml(to.title)}</strong><p>파란 원형 끝점을 원하는 Task 카드나 포트로 드래그하세요.</p></div><button data-action="delete-connection" data-from="${from.id}" data-to="${to.id}" title="연결 삭제">⌫</button><button data-action="clear-connection-selection" title="선택 해제">×</button></div>`;
+ return `<div class="connection-inspector"><span class="connection-swatch">↗</span><div><small>SELECTED CONNECTION</small><strong>${escapeHtml(from.title)} <b>→</b> ${escapeHtml(to.title)}</strong><p>파란 원형 끝점을 원하는 Task 카드나 포트로 드래그하세요.</p></div><button class="connection-type" data-action="toggle-connection-required" data-from="${from.id}" data-to="${to.id}" title="실선: 선행 완료 필수 / 점선: 완료 무관">${(to.optionalDependencies||[]).includes(from.id)?"점선 · 비필수":"실선 · 필수"}</button><button data-action="delete-connection" data-from="${from.id}" data-to="${to.id}" title="연결 삭제">⌫</button><button data-action="clear-connection-selection" title="선택 해제">×</button></div>`;
 }
 
-function pathData(from,to){
- const sx=from.x+CARD_WIDTH,sy=from.y+CARD_HEIGHT/2,tx=to.x,ty=to.y+CARD_HEIGHT/2;
- const bend=Math.max(45,Math.abs(tx-sx)*.45);
- return `M ${sx} ${sy} C ${sx+bend} ${sy}, ${tx-bend} ${ty}, ${tx} ${ty}`;
+function connectionRoute(from, to) {
+ const a = { width: CARD_WIDTH, height: CARD_HEIGHT, ...from };
+ const b = { width: CARD_WIDTH, height: CARD_HEIGHT, ...to };
+ const dx = (b.x + b.width / 2) - (a.x + a.width / 2);
+ const dy = (b.y + b.height / 2) - (a.y + a.height / 2);
+ const gapX = Math.abs(dx) - (a.width + b.width) / 2;
+ const gapY = Math.abs(dy) - (a.height + b.height) / 2;
+ const vertical = gapY > gapX;
+ const direction = (vertical ? dy : dx) < 0 ? -1 : 1;
+ const anchor = (box, side) => vertical
+  ? { x: box.x + (side > 0 ? box.bottomAnchor ?? box.width / 2 : box.width / 2), y: box.y + (side > 0 ? box.height : 0) }
+  : { x: box.x + (side > 0 ? box.width : 0), y: box.y + box.height / 2 };
+ const start = anchor(a, direction);
+ const end = anchor(b, -direction);
+ const gap = vertical ? gapY : gapX;
+ const bend = Math.max(8, gap * .4);
+ const offset = Math.min(ENDPOINT_OFFSET, Math.max(5, gap / 3));
+ const move = (point, distance) => ({
+  x: point.x + (vertical ? 0 : direction * distance),
+  y: point.y + (vertical ? direction * distance : 0)
+ });
+ const control1 = move(start, bend);
+ const control2 = move(end, -bend);
+ return {
+  path: `M ${start.x} ${start.y} C ${control1.x} ${control1.y}, ${control2.x} ${control2.y}, ${end.x} ${end.y}`,
+  source: move(start, offset),
+  destination: move(end, -offset)
+ };
 }
 
-function previewPath(from,toPoint){
- const sx=from.x+CARD_WIDTH,sy=from.y+CARD_HEIGHT/2,tx=toPoint.x,ty=toPoint.y;
- const bend=Math.max(45,Math.abs(tx-sx)*.45);
- return `M ${sx} ${sy} C ${sx+bend} ${sy}, ${tx-bend} ${ty}, ${tx} ${ty}`;
-}
-
-function pathBetweenPoints(fromPoint,toPoint){
- const bend=Math.max(45,Math.abs(toPoint.x-fromPoint.x)*.45);
- return `M ${fromPoint.x} ${fromPoint.y} C ${fromPoint.x+bend} ${fromPoint.y}, ${toPoint.x-bend} ${toPoint.y}, ${toPoint.x} ${toPoint.y}`;
+function pathData(from, to) {
+ return connectionRoute(from, to).path;
 }
 
 function taskNode(task,workflow,instance,selected,expandedIds,index){
  const run=instance&&instance.tasks.find(item=>item.taskId===task.id),status=run?run.status:"definition";
- const deps=task.dependencies.map(id=>{const parent=workflow.tasks.find(item=>item.id===id);return parent&&parent.title}).filter(Boolean);
+ const deps=task.dependencies.map(id=>{const parent=workflow.tasks.find(item=>item.id===id);return parent&&parent.title+((task.optionalDependencies||[]).includes(id)?" (비필수)":"")}).filter(Boolean);
  const expanded=expandedIds.includes(task.id),subtaskState=id=>{const value=run&&run.subtasks.find(item=>item.itemId===id);return value&&value.completed};
  return `<div class="canvas-task-group ${selected===task.id?"selected":""}" data-task-card data-task-id="${task.id}" style="left:${task.position.x}px;top:${task.position.y}px">${instance?"":`<button class="connection-handle input" data-connect-input data-task-id="${task.id}" title="여기에 연결"></button><button class="connection-handle output" data-connect-output data-task-id="${task.id}" title="드래그하여 Task 연결">＋</button>`}<button class="flow-node canvas-node ${status} priority-${task.priority}" data-action="select-task" data-task-id="${task.id}"><div class="node-top"><span class="task-kind">TASK ${String(index+1).padStart(2,"0")}</span>${run?`<span class="status-pill ${status}">${labels[status]}</span>`:`<span class="priority-badge">${priorities[task.priority]}</span>`}</div><strong>${escapeHtml(task.title)}<small class="task-schedule">${escapeHtml(taskSchedule(task))}</small></strong><span class="assignee">${escapeHtml(task.assignee)}</span><span class="dependency-label">${deps.length?`← ${escapeHtml(deps.join(", "))}`:"⚡ 시작 Task"}</span><div class="node-checks"><span>${task.subtasks.filter(item=>run?.subtasks.some(value=>value.itemId===item.id&&value.completed)).length}/${task.subtasks.length} subtask · ${task.checklist.filter(item=>run?.checklist.some(value=>value.itemId===item.id&&value.checked)).length}/${task.checklist.length} check</span></div></button>${task.subtasks.length?`<button class="subtask-toggle ${expanded?"open":""}" data-action="toggle-map-subtasks" data-task-id="${task.id}"><span>${expanded?"−":"＋"}</span> Subtask ${task.subtasks.length}개 ${expanded?"접기":"보기"}</button>`:""}${expanded?`<div class="map-subtasks">${task.subtasks.map((sub,subIndex)=>`<div class="subtask-grid-row ${subtaskState(sub.id)?"done":""}"><span class="elbow"><i></i><b>›</b></span><div class="map-subtask"><i>${subIndex+1}</i><span>${escapeHtml(sub.title)}</span>${sub.required?"<em>필수</em>":""}</div></div>`).join("")}</div>`:""}</div>`;
 }
 
-__flowlineModules["components/workflowMap"] = { workflowMap, pathData, previewPath, pathBetweenPoints };
+__flowlineModules["components/workflowMap"] = { workflowMap, connectionRoute, pathData };
 })();
 
 // components/layout.js
 (function () {
-const { escapeHtml } = __flowlineModules["utils/html"];
-const titles={dashboard:"프로젝트 흐름을 한눈에",workflows:"Workflow 설계",runs:"실행 현황"};
-function renderLayout(state,content){const nav=[["dashboard","개요","◫"],["workflows","Workflow 설계","◇"],["runs","실행 현황","▶"]];return `<div class="shell"><aside class="sidebar"><div class="brand"><span class="brand-mark">F</span><div><strong>Flowline</strong><small>ETVX workflow</small></div></div><nav>${nav.map(([v,l,i])=>`<button class="nav-item ${state.activeView===v?"active":""}" data-action="navigate" data-view="${v}"><span>${i}</span>${l}</button>`).join("")}</nav><div class="sidebar-note"><strong>Flask + SQLite</strong><span>Workflow와 좌표를 서버에 저장합니다.</span></div></aside><main class="main"><header class="topbar"><div><span class="eyebrow">PROJECT OPERATIONS</span><h1>${escapeHtml(titles[state.activeView])}</h1></div><div class="avatar">운영</div></header>${content}</main><div id="toast" class="toast"></div></div>`}
+function renderLayout(state, content, sidebarActions = "") {
+ const nav = [["dashboard", "개요", "◫"], ["workflows", "Workflow 설계", "◇"], ["runs", "실행 현황", "▶"]];
+ return `<div class="shell"><aside class="sidebar">
+  <div class="brand"><span class="brand-mark">F</span><div><strong>Flowline</strong><small>ETVX workflow</small></div></div>
+  <nav>${nav.map(([view, label, icon]) => `<button class="nav-item ${state.activeView === view ? "active" : ""}" data-action="navigate" data-view="${view}"><span>${icon}</span>${label}</button>`).join("")}</nav>
+  ${sidebarActions}
+  <div class="sidebar-note"><strong>Flask + SQLite</strong><span>Workflow와 좌표를 서버에 저장합니다.</span></div>
+ </aside><main class="main">${content}</main><div id="toast" class="toast"></div></div>`;
+}
 
 __flowlineModules["components/layout"] = { renderLayout };
 })();
@@ -581,19 +622,54 @@ function renderWorkflowEditor(state,ui){
  if(!wf)return `<section class="page workflow-page"><div class="empty"><strong>Workflow가 없습니다</strong><button class="primary" data-action="new-workflow">새 Workflow</button></div></section>`;
  const task=wf.tasks.find(t=>t.id===ui.selectedTaskId)||wf.tasks[0];
  const editing=wf.tasks.find(t=>t.id===ui.editingTaskId);
- return `<section class="page workflow-page"><div class="toolbar"><label>Workflow<select data-action="select-workflow">${state.workflows.map(w=>`<option value="${w.id}" ${w.id===wf.id?"selected":""}>${escapeHtml(w.name)}</option>`).join("")}</select></label><div class="toolbar-actions"><button class="secondary" data-action="import-workflow">⇩ Import</button><input class="visually-hidden" type="file" data-workflow-import accept="application/json,.json"><button class="secondary" data-action="export-workflow" data-workflow-id="${wf.id}">⇧ Export</button><button class="secondary" data-action="new-workflow">+ 새 Workflow</button><button class="primary" data-action="start-run" data-workflow-id="${wf.id}">▶ 실행 시작</button></div></div><div class="workspace canvas-workspace"><div class="canvas-panel"><div class="canvas-head"><div><span class="eyebrow">VERSION ${wf.version}</span><h2>${escapeHtml(wf.name)}</h2><p>${escapeHtml(wf.description||"설명을 입력해 주세요.")}</p><small class="drag-hint">Task를 자유롭게 드래그하세요. 화살표를 클릭하면 양 끝점을 바꿀 수 있고, Task 더블클릭 시 설정이 열립니다.</small></div><button class="icon-button danger" data-action="delete-workflow" data-workflow-id="${wf.id}">×</button></div>${workflowMap(wf,null,task&&task.id,ui.expandedTaskIds,ui.mapZoom,ui.selectedConnection)}<button class="add-task" data-action="add-task" data-workflow-id="${wf.id}">＋ Task 추가</button></div><aside class="detail-panel workflow-side">${workflowForm(wf)}${task?`<div class="selected-task-summary"><span class="eyebrow">SELECTED TASK</span><strong>${escapeHtml(task.title)}</strong><p>${escapeHtml(task.assignee)} · ${escapeHtml(task.priority)}</p><button class="secondary full" data-action="open-task-settings" data-task-id="${task.id}">Task 설정 열기</button></div>`:""}</aside></div>${editing?`<div class="modal-backdrop"><section class="task-modal" role="dialog" aria-modal="true" aria-label="Task 설정" data-action="modal-panel">${taskForm(editing,wf,true)}</section></div>`:""}</section>`;
+ return `<section class="page workflow-page"><div class="toolbar"><label>Workflow<select data-action="select-workflow">${state.workflows.map(w=>`<option value="${w.id}" ${w.id===wf.id?"selected":""}>${escapeHtml(w.name)}</option>`).join("")}</select></label><div class="toolbar-actions"><button class="secondary" data-action="import-workflow">⇩ Import</button><input class="visually-hidden" type="file" data-workflow-import accept="application/json,.json"><button class="secondary" data-action="export-workflow" data-workflow-id="${wf.id}">⇧ Export</button><button class="secondary" data-action="new-workflow">+ 새 Workflow</button><button class="primary" data-action="start-run" data-workflow-id="${wf.id}">▶ 실행 시작</button></div></div><div class="workspace canvas-workspace"><div class="canvas-panel"><div class="canvas-head"><div><span class="eyebrow">VERSION ${wf.version}</span><h2>${escapeHtml(wf.name)}</h2><p>${escapeHtml(wf.description||"설명을 입력해 주세요.")}</p><small class="drag-hint">빈 공간을 우클릭하여 Task를 추가할 수 있습니다. 화살표를 클릭하면 양 끝점을 바꿀 수 있고, Task 더블클릭 시 설정이 열립니다.</small></div><button type="button" class="secondary canvas-add-task" data-action="add-task">＋ Task 추가</button></div>${workflowMap(wf,null,task&&task.id,ui.expandedTaskIds,ui.mapZoom,ui.selectedConnection,ui.canvasHeight)}</div><aside class="detail-panel workflow-side">${workflowForm(wf)}${task?`<div class="selected-task-summary"><span class="eyebrow">SELECTED TASK</span><strong>${escapeHtml(task.title)}</strong><p>${escapeHtml(task.assignee)} · ${escapeHtml(task.priority)}</p><button class="secondary full" data-action="open-task-settings" data-task-id="${task.id}">Task 설정 열기</button></div>`:""}</aside></div><div class="workflow-footer"><button type="button" class="secondary danger" data-action="delete-workflow" data-workflow-id="${wf.id}">Delete Workflow</button></div>${editing?`<div class="modal-backdrop"><section class="task-modal" role="dialog" aria-modal="true" aria-label="Task 설정" data-action="modal-panel">${taskForm(editing,wf,true)}</section></div>`:""}</section>`;
 }
 
 function workflowForm(w){return `<div class="panel-title"><span class="eyebrow">WORKFLOW INFO</span><h3>기본 정보</h3></div><form data-form="workflow" data-workflow-id="${w.id}"><label>이름<input name="name" value="${escapeHtml(w.name)}" required></label><label>설명<textarea name="description">${escapeHtml(w.description)}</textarea></label><label>Owner<input name="owner" value="${escapeHtml(w.owner)}"></label><button class="primary full">저장</button></form>`;}
 function itemsEditor(items,t,kind,scope){const sub=kind==="subtask";return `<div class="check-editor">${items.map(i=>`<div data-sort-row data-item-id="${i.id}" data-task-id="${t.id}" data-kind="${kind}" data-scope="${scope}"><span class="item-drag-handle" draggable="true" title="드래그하여 순서 변경" aria-label="드래그하여 순서 변경">⠿</span><input name="${sub?"subtask_text":"check_text"}_${i.id}" value="${escapeHtml(sub?i.title:i.text)}"><label class="mini-check"><input type="checkbox" name="${sub?"subtask_required":"check_required"}_${i.id}" ${i.required?"checked":""}>필수</label><button type="button" data-action="delete-${kind}" data-scope="${scope}" data-task-id="${t.id}" data-item-id="${i.id}">×</button></div>`).join("")}<button type="button" class="text-button" data-action="add-${kind}" data-scope="${scope}" data-task-id="${t.id}">+ ${sub?"Subtask":"체크 항목"}</button></div>`;}
 
-function taskForm(t,wf,modal=false,scope="definition"){const others=wf.tasks.filter(x=>t.dependencies.includes(x.id)),run=scope==="run";return `<div class="panel-title"><div><span class="eyebrow">${run?"RUN WORKFLOW":"ETVX TASK"}</span><h3>${escapeHtml(t.title)}${escapeHtml(taskSchedule(t))}</h3></div><div class="panel-actions">${modal?`<button class="icon-button" data-action="close-task-settings" type="button">×</button>`:""}<button class="icon-button danger" data-action="delete-task" data-scope="${scope}" data-task-id="${t.id}" type="button">⌫</button></div></div>${run?`<p class="run-edit-notice">이 변경은 현재 실행 건에만 반영되며 원본 Workflow 정의는 유지됩니다.</p>`:""}<form data-form="task" data-scope="${scope}" data-task-id="${t.id}"><label>Task 이름<input name="title" value="${escapeHtml(t.title)}" required></label><div class="field-row"><label>담당자 / 역할<input name="assignee" value="${escapeHtml(t.assignee)}"></label><label>우선순위<select name="priority"><option value="low" ${t.priority==="low"?"selected":""}>낮음</option><option value="medium" ${t.priority==="medium"?"selected":""}>보통</option><option value="high" ${t.priority==="high"?"selected":""}>높음</option><option value="critical" ${t.priority==="critical"?"selected":""}>긴급</option></select></label></div><div class="field-row schedule-fields"><label>예정 시작일<input type="date" name="plannedStart" value="${escapeHtml(t.plannedStart || "")}"></label><label>예정 종료일<input type="date" name="plannedEnd" value="${escapeHtml(t.plannedEnd || "")}"></label></div><label>Task 메모<textarea name="memo">${escapeHtml(t.memo || "")}</textarea></label><fieldset class="dependency-editor"><legend>선행 Task · 모두 완료되면 실행</legend>${others.length?others.map(x=>`<label><input type="checkbox" name="dependencies" value="${x.id}" ${t.dependencies.includes(x.id)?"checked":""}>${escapeHtml(x.title)}</label>`).join(""):`<small>연결된 선행 Task가 없습니다.</small>`}<p>체크를 해제하면 선행 연결이 제거됩니다. 새 연결은 캔버스에서 추가하세요.</p></fieldset><label class="etvx"><b>E</b><span>Entry · 진입 기준</span><textarea name="entry">${escapeHtml(t.entry)}</textarea></label><label class="etvx"><b>T</b><span>Task · 수행 내용</span><textarea name="instructions">${escapeHtml(t.instructions)}</textarea></label><div class="etvx subtask-section"><b>S</b><span>Subtask · 세부 수행 업무</span>${itemsEditor(t.subtasks,t,"subtask",scope)}</div><div class="etvx"><b>V</b><span>Validation · 체크리스트</span>${itemsEditor(t.checklist,t,"check",scope)}</div><label class="etvx"><b>X</b><span>Exit · 완료 기준</span><textarea name="exit">${escapeHtml(t.exit)}</textarea></label><button class="primary full">${run?"현재 실행 건에 반영":"변경사항 저장"}</button></form>`;}
+function taskForm(task, workflow, modal = false, scope = "definition") {
+ const others = workflow.tasks.filter(item => task.dependencies.includes(item.id));
+ const run = scope === "run";
+ const priorities = [["low", "낮음"], ["medium", "보통"], ["high", "높음"], ["critical", "긴급"]];
+ return `<div class="panel-title">
+  <div><span class="eyebrow">${run ? "RUN WORKFLOW" : "ETVX TASK"}</span><h3>${escapeHtml(task.title)}${escapeHtml(taskSchedule(task))}</h3></div>
+  <div class="panel-actions">
+   <button class="secondary task-copy" data-action="duplicate-task" data-scope="${scope}" data-task-id="${task.id}" type="button">Task 복사</button>
+   ${modal ? '<button class="icon-button" data-action="close-task-settings" type="button" aria-label="닫기">×</button>' : ""}
+  </div>
+ </div>
+ ${run ? '<p class="run-edit-notice">이 변경은 현재 실행 건에만 반영되며 원본 Workflow 정의는 유지됩니다.</p>' : ""}
+ <form data-form="task" data-scope="${scope}" data-task-id="${task.id}">
+  <div class="field-row task-title-fields">
+   <label>Task 이름<input name="title" value="${escapeHtml(task.title)}" required></label>
+   <label>우선순위<select name="priority">${priorities.map(([key, label]) => `<option value="${key}" ${task.priority === key ? "selected" : ""}>${label}</option>`).join("")}</select></label>
+  </div>
+  <div class="field-row task-schedule-fields">
+   <label class="task-assignee">담당자 / 역할<input name="assignee" value="${escapeHtml(task.assignee)}"></label>
+   <label>예정 시작일<input type="date" name="plannedStart" value="${escapeHtml(task.plannedStart || "")}"></label>
+   <label>예정 종료일<input type="date" name="plannedEnd" value="${escapeHtml(task.plannedEnd || "")}"></label>
+  </div>
+  <fieldset class="dependency-editor"><legend>선행 Task · 실선만 완료 필수</legend>${others.length?others.map(x=>`<div class="dependency-row"><label><input type="checkbox" name="dependencies" value="${x.id}" checked>${escapeHtml(x.title)}</label><label class="dependency-type"><input type="checkbox" name="optionalDependencies" value="${x.id}" ${(task.optionalDependencies||[]).includes(x.id)?"checked":""}>비필수 (점선)</label></div>`).join(""):`<small>연결된 선행 Task가 없습니다.</small>`}<p>왼쪽 체크 해제: 연결 제거. 비필수 체크: 선행 완료 없이 진입 가능. 새 연결은 캔버스에서 추가하세요.</p></fieldset>
+  <label class="etvx"><b>E</b><span>Entry · 진입 기준</span><textarea name="entry">${escapeHtml(task.entry)}</textarea></label>
+  <label class="etvx"><b>T</b><span>Task · 수행 내용</span><textarea name="instructions">${escapeHtml(task.instructions)}</textarea></label>
+  <div class="etvx subtask-section"><b>S</b><span>Subtask · 세부 수행 업무</span>${itemsEditor(task.subtasks,task,"subtask",scope)}</div>
+  <div class="etvx"><b>V</b><span>Validation · 체크리스트</span>${itemsEditor(task.checklist,task,"check",scope)}</div>
+  <label class="etvx"><b>X</b><span>Exit · 완료 기준</span><textarea name="exit">${escapeHtml(task.exit)}</textarea></label>
+  <label>Task 메모<textarea name="memo">${escapeHtml(task.memo || "")}</textarea></label>
+  <div class="task-footer-actions">
+   <button class="secondary danger" data-action="delete-task" data-scope="${scope}" data-task-id="${task.id}" type="button">Delete</button>
+   <button class="primary" type="submit">${run ? "현재 실행 건에 반영" : "변경사항 저장"}</button>
+  </div>
+ </form>`;
+}
 
 __flowlineModules["components/workflowEditor"] = { renderWorkflowEditor, taskForm };
 })();
 
 // components/runView.js
 (function () {
+const { requiredDependencies } = __flowlineModules["domain/workflowModel"];
 const { escapeHtml, formatDate, taskSchedule, linkedText } = __flowlineModules["utils/html"];
 const { progressOf, requiredChecksComplete } = __flowlineModules["domain/workflowEngine"];
 const { workflowMap } = __flowlineModules["components/workflowMap"];
@@ -610,7 +686,7 @@ function renderRuns(state,ui){
  const resetDefinition=workflow.tasks.find(task=>task.id===ui.resetTaskId);
  const editing=ui.runEditMode?workflow.tasks.find(task=>task.id===ui.editingTaskId):null;
  const mapInstance=ui.runEditMode?null:run;
- return `<section class="page workflow-page"><div class="toolbar"><label>실행 건<select data-action="select-run">${state.instances.map(item=>`<option value="${item.id}" ${item.id===run.id?"selected":""}>${escapeHtml(item.name)}</option>`).join("")}</select></label><div class="toolbar-actions"><button class="secondary" data-action="download-run-report">▤ 리포트</button><button class="secondary" data-action="open-template-dialog">☆ 템플릿 저장</button><button class="${ui.runEditMode?"primary":"secondary"}" data-action="toggle-run-edit">${ui.runEditMode?"✓ 실행 편집 완료":"✎ 실행 Workflow 편집"}</button><div class="run-summary"><span>전체 진행률</span><strong>${progress}%</strong><div class="progress"><i style="width:${progress}%"></i></div></div></div></div>${ui.runEditMode?`<div class="run-edit-banner"><strong>현재 실행 건 편집 중</strong><span>Task 추가·삭제·수정과 연결 관계 변경은 이 실행 건에만 적용됩니다. 기존 완료·체크 상태는 유지됩니다.</span></div>`:""}<div class="workspace ${ui.runEditMode?"canvas-workspace":""}"><div class="canvas-panel"><div class="canvas-head"><div><span class="eyebrow">${escapeHtml(workflow.name)} · V${run.workflowVersion}</span><h2>${escapeHtml(run.name)}</h2><p>${formatDate(run.createdAt)} 시작</p>${ui.runEditMode?`<small class="drag-hint">Task 이동, 화살표 연결 편집, 더블클릭 설정이 가능합니다.</small>`:""}</div><span class="status-pill ${ui.runEditMode?"ready":run.status==="completed"?"completed":"in_progress"}">${ui.runEditMode?"편집 중":run.status==="completed"?"완료":"실행 중"}</span></div>${workflowMap(workflow,mapInstance,definition.id,ui.expandedTaskIds,ui.mapZoom,ui.runEditMode?ui.selectedConnection:null)}${ui.runEditMode?`<button class="add-task" data-action="add-task" data-scope="run">＋ 실행 Task 추가</button>`:`<div class="history"><span class="eyebrow">ACTIVITY</span><h3>최근 활동</h3>${run.history.slice(0,7).map(item=>`<div><i></i><p>${escapeHtml(item.message)}<small>${formatDate(item.at)}</small></p></div>`).join("")}</div>`}</div><aside class="detail-panel ${ui.runEditMode?"workflow-side":""}">${runtime(definition,runtimeTask,run,ui.runEditMode)}</aside></div>${resetDefinition?resetDialog(resetDefinition,workflow):""}${editing?`<div class="modal-backdrop"><section class="task-modal" role="dialog" aria-modal="true" aria-label="실행 Task 설정" data-action="modal-panel">${taskForm(editing,workflow,true,"run")}</section></div>`:""}${ui.templateRunId===run.id?templateDialog(run):""}</section>`;
+ return `<section class="page workflow-page"><div class="toolbar"><label>실행 건<select data-action="select-run">${state.instances.map(item=>`<option value="${item.id}" ${item.id===run.id?"selected":""}>${escapeHtml(item.name)}</option>`).join("")}</select></label><div class="toolbar-actions"><button class="secondary" data-action="download-run-report">▤ 리포트</button><button class="secondary" data-action="open-template-dialog">☆ 템플릿 저장</button><button class="${ui.runEditMode?"primary":"secondary"}" data-action="toggle-run-edit">${ui.runEditMode?"✓ 실행 편집 완료":"✎ 실행 Workflow 편집"}</button><div class="run-summary"><span>전체 진행률</span><strong>${progress}%</strong><div class="progress"><i style="width:${progress}%"></i></div></div></div></div>${ui.runEditMode?`<div class="run-edit-banner"><strong>현재 실행 건 편집 중</strong><span>Task 추가·삭제·수정과 연결 관계 변경은 이 실행 건에만 적용됩니다. 기존 완료·체크 상태는 유지됩니다.</span></div>`:""}<div class="workspace ${ui.runEditMode?"canvas-workspace":""}"><div class="canvas-panel"><div class="canvas-head"><div><span class="eyebrow">${escapeHtml(workflow.name)} · V${run.workflowVersion}</span><h2>${escapeHtml(run.name)}</h2><p>${formatDate(run.createdAt)} 시작</p>${ui.runEditMode?`<small class="drag-hint">빈 공간을 우클릭하여 Task를 추가할 수 있습니다.</small>`:""}</div><span class="status-pill ${ui.runEditMode?"ready":run.status==="completed"?"completed":"in_progress"}">${ui.runEditMode?"편집 중":run.status==="completed"?"완료":"실행 중"}</span>${ui.runEditMode?`<button type="button" class="secondary canvas-add-task" data-action="add-task">＋ Task 추가</button>`:""}</div>${workflowMap(workflow,mapInstance,definition.id,ui.expandedTaskIds,ui.mapZoom,ui.runEditMode?ui.selectedConnection:null,ui.canvasHeight)}${ui.runEditMode?"":`<div class="history"><span class="eyebrow">ACTIVITY</span><h3>최근 활동</h3>${run.history.slice(0,7).map(item=>`<div><i></i><p>${escapeHtml(item.message)}<small>${formatDate(item.at)}</small></p></div>`).join("")}</div>`}</div><aside class="detail-panel ${ui.runEditMode?"workflow-side":""}">${runtime(definition,runtimeTask,run,ui.runEditMode)}</aside></div>${resetDefinition?resetDialog(resetDefinition,workflow):""}${editing?`<div class="modal-backdrop"><section class="task-modal" role="dialog" aria-modal="true" aria-label="실행 Task 설정" data-action="modal-panel">${taskForm(editing,workflow,true,"run")}</section></div>`:""}${ui.templateRunId===run.id?templateDialog(run):""}</section>`;
 }
 
 function templateDialog(run){return `<div class="modal-backdrop" data-action="close-template-dialog"><section class="task-modal template-modal" role="dialog" aria-modal="true" aria-label="Workflow 템플릿 저장" data-action="modal-panel"><div class="panel-title"><div><span class="eyebrow">BEST PRACTICE TEMPLATE</span><h3>실행본을 Workflow로 저장</h3></div><button class="icon-button" data-action="close-template-dialog" type="button">×</button></div><p class="run-edit-notice">현재 실행에서 보완한 Task, 연결, ETVX와 체크리스트 구조를 새 Workflow 정의로 복제합니다. 실행 상태와 체크 결과는 포함하지 않습니다.</p><form data-form="save-run-template"><label>템플릿 이름<input name="name" value="${escapeHtml(run.definitionSnapshot.name)} · 모범 사례" required></label><label>설명<textarea name="description">${escapeHtml(run.definitionSnapshot.description||"")}</textarea></label><div class="reset-actions"><button type="button" class="secondary" data-action="close-template-dialog">취소</button><button class="primary" type="submit">Workflow 설계에 저장</button></div></form></section></div>`}
@@ -618,25 +694,175 @@ function templateDialog(run){return `<div class="modal-backdrop" data-action="cl
 function runtime(task,runtimeTask,run,editing=false){
  const allowed=requiredChecksComplete(run,task.id),disabled=["blocked","completed"].includes(runtimeTask.status);
  const hasProgress=runtimeTask.startedAt||runtimeTask.completedAt||runtimeTask.checklist.some(item=>item.checked)||runtimeTask.subtasks.some(item=>item.completed);
- return `<div class="panel-title"><div><span class="status-pill ${runtimeTask.status}">${labels[runtimeTask.status]}</span><h3>${escapeHtml(task.title)}${escapeHtml(taskSchedule(task))}</h3><p class="owner">담당 · ${escapeHtml(task.assignee)} · 우선순위 ${task.priority}</p></div></div>${editing?`<button class="primary full run-task-edit" data-action="open-task-settings" data-task-id="${task.id}">이 실행 건의 Task 설정</button>`:""}${criteria("E","진입 기준",task.entry)}${criteria("T","수행 내용",task.instructions||"등록된 수행 지침이 없습니다.")}${task.subtasks.length?`<div class="runtime-checks subtasks"><div class="criteria-head"><b>S</b><div><span>Subtask</span><small>${runtimeTask.subtasks.filter(item=>item.completed).length}/${runtimeTask.subtasks.length} 완료</small></div></div>${task.subtasks.map(item=>{const record=runtimeTask.subtasks.find(value=>value.itemId===item.id),done=record?.completed;return `<label class="runtime-check ${disabled?"disabled":""}"><input type="checkbox" data-action="toggle-subtask" data-task-id="${task.id}" data-item-id="${item.id}" ${done?"checked":""} ${disabled?"disabled":""}><span>${escapeHtml(item.title)}${done ? `<small class="check-audit">${escapeHtml(record.checkedBy || "기록 없음")} · ${record.checkedAt ? escapeHtml(formatDate(record.checkedAt)) : "시각 기록 없음"}</small>` : ""}</span>${item.required?"<em>필수</em>":""}</label>`;}).join("")}</div>`:""}<div class="runtime-checks"><div class="criteria-head"><b>V</b><div><span>완료 체크리스트</span><small>${runtimeTask.checklist.filter(item=>item.checked).length}/${runtimeTask.checklist.length} 완료</small></div></div>${task.checklist.map(item=>{const record=runtimeTask.checklist.find(value=>value.itemId===item.id),checked=record?.checked;return `<label class="runtime-check ${disabled?"disabled":""}"><input type="checkbox" data-action="toggle-check" data-task-id="${task.id}" data-item-id="${item.id}" ${checked?"checked":""} ${disabled?"disabled":""}><span>${escapeHtml(item.text)}${checked ? `<small class="check-audit">${escapeHtml(record.checkedBy || "기록 없음")} · ${record.checkedAt ? escapeHtml(formatDate(record.checkedAt)) : "시각 기록 없음"}</small>` : ""}</span>${item.required?"<em>필수</em>":""}</label>`;}).join("")}</div>${criteria("X","완료 기준",task.exit)}<div class="task-memo-preview"><span>메모 링크</span><p>${linkedText(task.memo || "")}</p></div><form data-form="task-memo" data-task-id="${task.id}"><label>Task 메모<textarea name="memo">${escapeHtml(task.memo || "")}</textarea></label><button class="secondary" type="submit">메모 저장</button></form>${editing?"":runtimeTask.status==="ready"?`<button class="primary full" data-action="start-task" data-task-id="${task.id}">업무 시작</button>`:""}${editing?"":runtimeTask.status==="in_progress"?`<button class="primary full" data-action="complete-task" data-task-id="${task.id}" ${allowed?"":"disabled"}>${allowed?"Task 완료":"필수 Subtask와 체크리스트를 완료해 주세요"}</button>`:""}${editing?"":runtimeTask.status==="blocked"?`<div class="blocked-note">선행 Task가 모두 완료되면 자동으로 열립니다.</div>`:""}${editing?"":runtimeTask.status==="completed"?`<div class="completed-note">✓ ${formatDate(runtimeTask.completedAt)} 완료</div>`:""}${editing?"":hasProgress?`<button class="reset-button full" data-action="open-reset-dialog" data-task-id="${task.id}">↺ Task 재수행 · Reset</button>`:""}`;
+ return `<div class="panel-title"><div><span class="status-pill ${runtimeTask.status}">${labels[runtimeTask.status]}</span><h3>${escapeHtml(task.title)}${escapeHtml(taskSchedule(task))}</h3><p class="owner">담당 · ${escapeHtml(task.assignee)} · 우선순위 ${task.priority}</p></div></div>${editing?`<button class="primary full run-task-edit" data-action="open-task-settings" data-task-id="${task.id}">이 실행 건의 Task 설정</button>`:""}${criteria("E","진입 기준",task.entry)}${criteria("T","수행 내용",task.instructions||"등록된 수행 지침이 없습니다.")}${task.subtasks.length?`<div class="runtime-checks subtasks"><div class="criteria-head"><b>S</b><div><span>Subtask</span><small>${runtimeTask.subtasks.filter(item=>item.completed).length}/${runtimeTask.subtasks.length} 완료</small></div></div>${task.subtasks.map(item=>{const record=runtimeTask.subtasks.find(value=>value.itemId===item.id),done=record?.completed;return `<label class="runtime-check ${disabled?"disabled":""}"><input type="checkbox" data-action="toggle-subtask" data-task-id="${task.id}" data-item-id="${item.id}" ${done?"checked":""} ${disabled?"disabled":""}><span>${escapeHtml(item.title)}${done ? `<small class="check-audit">${escapeHtml(record.checkedBy || "기록 없음")} · ${record.checkedAt ? escapeHtml(formatDate(record.checkedAt)) : "시각 기록 없음"}</small>` : ""}</span>${item.required?"<em>필수</em>":""}</label>`;}).join("")}</div>`:""}<div class="runtime-checks"><div class="criteria-head"><b>V</b><div><span>완료 체크리스트</span><small>${runtimeTask.checklist.filter(item=>item.checked).length}/${runtimeTask.checklist.length} 완료</small></div></div>${task.checklist.map(item=>{const record=runtimeTask.checklist.find(value=>value.itemId===item.id),checked=record?.checked;return `<label class="runtime-check ${disabled?"disabled":""}"><input type="checkbox" data-action="toggle-check" data-task-id="${task.id}" data-item-id="${item.id}" ${checked?"checked":""} ${disabled?"disabled":""}><span>${escapeHtml(item.text)}${checked ? `<small class="check-audit">${escapeHtml(record.checkedBy || "기록 없음")} · ${record.checkedAt ? escapeHtml(formatDate(record.checkedAt)) : "시각 기록 없음"}</small>` : ""}</span>${item.required?"<em>필수</em>":""}</label>`;}).join("")}</div>${criteria("X","완료 기준",task.exit)}<div class="task-memo-preview"><span>메모 링크</span><p>${linkedText(task.memo || "")}</p></div><form data-form="task-memo" data-task-id="${task.id}"><label>Task 메모<textarea name="memo">${escapeHtml(task.memo || "")}</textarea></label><button class="secondary" type="submit">메모 저장</button></form>${editing?"":runtimeTask.status==="ready"?`<button class="primary full" data-action="start-task" data-task-id="${task.id}">업무 시작</button>`:""}${editing?"":runtimeTask.status==="in_progress"?`<button class="primary full" data-action="complete-task" data-task-id="${task.id}" ${allowed?"":"disabled"}>${allowed?"Task 완료":"필수 Subtask와 체크리스트를 완료해 주세요"}</button>`:""}${editing?"":runtimeTask.status==="blocked"?`<div class="blocked-note">실선으로 연결된 필수 선행 Task가 모두 완료되면 자동으로 열립니다.</div>`:""}${editing?"":runtimeTask.status==="completed"?`<div class="completed-note">✓ ${formatDate(runtimeTask.completedAt)} 완료</div>`:""}${editing?"":hasProgress?`<button class="reset-button full" data-action="open-reset-dialog" data-task-id="${task.id}">↺ Task 재수행 · Reset</button>`:""}`;
 }
 
 function resetDialog(task,workflow){
  const downstream=connectedCount(task.id,workflow)-1;
- return `<div class="modal-backdrop" data-action="close-reset-dialog"><section class="reset-modal" role="dialog" aria-modal="true" aria-label="Task Reset 확인" data-action="modal-panel"><div class="reset-icon">↺</div><span class="eyebrow">RESET TASK</span><h2>“${escapeHtml(task.title)}”을 다시 수행할까요?</h2><p class="reset-warning">Reset하면 체크리스트, Subtask, 시작·완료 시간이 초기화됩니다. 이 작업은 실행 이력에 기록됩니다.</p><form data-form="reset-task" data-task-id="${task.id}"><label class="reset-option"><input type="radio" name="resetScope" value="task" ${downstream?"":"checked"}><span><strong>현재 Task만 Reset</strong><small>후속 Task의 현재 상태와 완료 기록은 유지합니다.</small></span></label><label class="reset-option recommended"><input type="radio" name="resetScope" value="downstream" ${downstream?"checked":""}><span><strong>연결된 이후 모든 Task Reset</strong><small>현재 Task와 연결된 후속 Task ${downstream}개를 함께 초기화합니다.</small></span><em>권장</em></label><div class="reset-actions"><button type="button" class="secondary" data-action="close-reset-dialog">취소</button><button type="submit" class="reset-confirm">확인하고 Reset</button></div></form></section></div>`;
+ return `<div class="modal-backdrop" data-action="close-reset-dialog"><section class="reset-modal" role="dialog" aria-modal="true" aria-label="Task Reset 확인" data-action="modal-panel"><div class="reset-icon">↺</div><span class="eyebrow">RESET TASK</span><h2>“${escapeHtml(task.title)}”을 다시 수행할까요?</h2><p class="reset-warning">Reset하면 체크리스트, Subtask, 시작·완료 시간이 초기화됩니다. 이 작업은 실행 이력에 기록됩니다.</p><form data-form="reset-task" data-task-id="${task.id}"><label class="reset-option"><input type="radio" name="resetScope" value="task" ${downstream?"":"checked"}><span><strong>현재 Task만 Reset</strong><small>후속 Task의 현재 상태와 완료 기록은 유지합니다.</small></span></label><label class="reset-option recommended"><input type="radio" name="resetScope" value="downstream" ${downstream?"checked":""}><span><strong>필수 연결의 후속 Task Reset</strong><small>현재 Task와 실선으로 연결된 후속 Task ${downstream}개를 함께 초기화합니다.</small></span><em>권장</em></label><div class="reset-actions"><button type="button" class="secondary" data-action="close-reset-dialog">취소</button><button type="submit" class="reset-confirm">확인하고 Reset</button></div></form></section></div>`;
 }
 
-function connectedCount(taskId,workflow){const ids=new Set([taskId]);let changed=true;while(changed){changed=false;workflow.tasks.forEach(task=>{if(!ids.has(task.id)&&task.dependencies.some(id=>ids.has(id))){ids.add(task.id);changed=true;}});}return ids.size;}
+function connectedCount(taskId,workflow){const ids=new Set([taskId]);let changed=true;while(changed){changed=false;workflow.tasks.forEach(task=>{if(!ids.has(task.id)&&requiredDependencies(task).some(id=>ids.has(id))){ids.add(task.id);changed=true;}});}return ids.size;}
 const criteria=(letter,title,text)=>`<div class="criteria"><b>${letter}</b><div><span>${title}</span><p>${linkedText(text)}</p></div></div>`;
 
 __flowlineModules["components/runView"] = { renderRuns };
 })();
 
+// components/localAi.js
+(function () {
+const { escapeHtml } = __flowlineModules["utils/html"];
+
+function setupLocalAi(root, getContext, appendMemo) {
+  const host = document.createElement('div');
+  document.body.append(host);
+  let controller = null, target = null, answer = '', resultModel = '', profiles = [], deleteArmed = false;
+  function showProfiles(data) {
+    profiles = data.profiles;
+    host.querySelector('[data-ai-profiles]').innerHTML = '<option value="">새 프로필</option>' + profiles.map(p => `<option value="${escapeHtml(p.id)}" ${p.id === data.selectedId ? 'selected' : ''}>${escapeHtml(p.name)}</option>`).join('');
+    const selected = profiles.find(p => p.id === data.selectedId);
+    const form = host.querySelector('[data-ai-settings]');
+    if (selected) { form.elements.url.value = selected.url; form.elements.profileName.value = selected.name; host.querySelector('[name="model"]').value = selected.model; }
+    form.elements.key.value = ''; form.elements.clearKey.checked = false;
+    deleteArmed = false; host.querySelector('[data-ai-delete]').textContent = '선택 프로필 삭제';
+  }
+  async function api(url, options = {}) {
+    const response = await fetch(url, options);
+    if (!(response.headers.get('content-type') || '').includes('application/json')) throw Error('AI API를 찾을 수 없습니다. 수정된 app.py로 서버를 재시작하세요.');
+    const data = await response.json();
+    if (!response.ok) throw Error(data.error || 'AI 요청에 실패했습니다.');
+    return data;
+  }
+  root.addEventListener('click', async event => {
+    if (!event.target.closest('[data-action="open-local-ai"]')) return;
+    controller?.abort();
+    target = getContext(); answer = ''; resultModel = '';
+    host.innerHTML = `<div class="modal-backdrop ai-backdrop"><section class="task-modal ai-modal" role="dialog" aria-modal="true" aria-label="로컬 AI 도우미"><div class="panel-title"><h2>로컬 AI 도우미</h2><button type="button" class="icon-button" data-ai-close aria-label="닫기">×</button></div><p>사내 AI API / Ollama / LM Studio · OpenAI 호환</p><label>저장된 연결 프로필<select data-ai-profiles><option value="">새 프로필</option></select></label><button type="button" class="secondary" data-ai-new>새 프로필</button><button type="button" class="secondary" data-ai-delete>선택 프로필 삭제</button><form data-ai-settings><label>프로필 이름<input name="profileName" required maxlength="100" placeholder="예: 사내 AI · 모델 A"></label><label>LLM API 기본 URL<input name="url" type="url" required maxlength="2048" placeholder="https://사내AI주소/v1"></label><label>API 키<input name="key" type="password" maxlength="8000" autocomplete="off" placeholder="발급받은 키 (같은 프로필·URL에서 빈칸이면 저장된 키 유지)"></label><label class="ai-context"><input type="checkbox" name="clearKey">저장된 키 제거</label><small>서버의 data/llm_profiles.json에 키를 평문 저장합니다. 프로필은 모든 사용자가 공유합니다. 주소 변경 시 키를 다시 입력하세요.</small><button class="secondary" type="submit">프로필 저장 및 적용</button></form><button type="button" class="secondary" data-ai-connect>연결 테스트 / 모델 목록</button><p data-ai-status role="status">서버 설정: FLOWLINE_LLM_URL (기본 http://127.0.0.1:11434/v1)</p><form data-ai-form><label>모델<input name="model" list="ai-model-options" required maxlength="200" placeholder="모델 ID 직접 입력 또는 연결 테스트"><datalist id="ai-model-options"></datalist></label><label>요청<textarea name="prompt" required maxlength="8000" placeholder="예: 이 Task의 수행 절차와 검증 체크리스트 초안을 제안해줘."></textarea></label><label class="ai-context"><input name="include" type="checkbox" ${target ? '' : 'disabled'}>선택 Task 정보 전송 (선택 사항)</label><details><summary>전송할 Task 정보 확인</summary><pre>${escapeHtml(target?.context || '선택된 Task가 없습니다.')}</pre></details><button type="submit" class="primary" data-ai-generate>초안 생성</button></form><label class="ai-result">검토용 초안<textarea readonly data-ai-answer aria-label="AI 응답"></textarea></label><small>AI 결과는 사실·사내 절차를 확인한 뒤 사용하세요. 자동 저장하거나 완료 체크하지 않습니다.</small><button type="button" class="secondary" data-ai-apply disabled>검토한 초안을 선택 Task 메모에 추가</button></section></div>`;
+    host.querySelector('[name="prompt"]').focus();
+    const form = host.querySelector('[data-ai-settings]');
+    try {
+      const data = await api('/api/ai/settings');
+      if (!host.contains(form)) return;
+      form.elements.url.value = data.baseUrl;
+      host.querySelector('[name="model"]').value = data.model;
+      host.querySelector('[data-ai-status]').textContent = data.baseUrl + (data.hasKey ? ' · 키 등록됨' : ' · 키 미설정');
+      const saved = await api('/api/ai/profiles');
+      if (host.contains(form)) showProfiles(saved);
+    } catch (error) {
+      if (!host.contains(form)) return;
+      host.querySelector('[data-ai-status]').textContent = error.message;
+      host.querySelector('[data-ai-connect]').disabled = true; host.querySelector('[data-ai-generate]').disabled = true;
+      // A profile deleted by another user must not prevent selecting a replacement.
+      try { const data = await api('/api/ai/profiles'); if (host.contains(form)) showProfiles(data); } catch (_) { /* Keep the original actionable error. */ }
+    }
+  });
+  host.addEventListener('click', async event => {
+    if (event.target.closest('[data-ai-close]')) { controller?.abort(); host.innerHTML = ''; return; }
+    const status = host.querySelector('[data-ai-status]');
+    if (event.target.closest('[data-ai-new]')) {
+      host.querySelector('[data-ai-profiles]').value = '';
+      host.querySelector('[data-ai-settings]').reset();
+      host.querySelector('[name="model"]').value = '';
+      host.querySelector('#ai-model-options').innerHTML = '';
+      host.querySelector('[data-ai-connect]').disabled = true; host.querySelector('[data-ai-generate]').disabled = true;
+      status.textContent = '새 프로필 정보를 입력하고 저장하세요.'; return;
+    }
+    if (event.target.closest('[data-ai-delete]')) {
+      const id = host.querySelector('[data-ai-profiles]').value;
+      if (!id) { status.textContent = '삭제할 프로필을 선택하세요.'; return; }
+      if (!deleteArmed) { deleteArmed = true; event.target.textContent = '다시 눌러 삭제 확인'; return; }
+      try {
+        const data = await api('/api/ai/profiles', { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({id}) });
+        showProfiles(data); host.querySelector('[data-ai-settings]').reset(); host.querySelector('[name="model"]').value = '';
+        host.querySelector('#ai-model-options').innerHTML = '';
+        host.querySelector('[data-ai-connect]').disabled = true; host.querySelector('[data-ai-generate]').disabled = true;
+        status.textContent = '프로필을 삭제했습니다. 다른 프로필을 선택하거나 새로 저장하세요.';
+      } catch(error) { status.textContent = error.message; }
+      return;
+    }
+    if (event.target.closest('[data-ai-connect]')) {
+      const button = event.target.closest('button'); button.disabled = true;
+      status.textContent = 'LLM 서버에 연결 중…';
+      controller = new AbortController(); const signal = controller.signal;
+      try {
+        const data = await api('/api/ai/models', { signal });
+        if (!host.contains(button)) return;
+        const select = host.querySelector('#ai-model-options');
+        select.innerHTML = data.models.map(model => `<option value="${escapeHtml(model)}" ${model === data.model ? 'selected' : ''}>${escapeHtml(model)}</option>`).join('');
+        if (!host.querySelector('[name="model"]').value) host.querySelector('[name="model"]').value = data.model || data.models[0] || '';
+        status.textContent = `${data.baseUrl} · 모델 ${data.models.length}개` + (data.models.length ? '' : ' · LLM 서버에 모델을 설치/로드하세요.');
+      } catch (error) { if (error.name !== 'AbortError') status.textContent = error.message; }
+      finally { button.disabled = false; }
+    }
+    if (event.target.closest('[data-ai-apply]') && answer && target) {
+      try { appendMemo(target, `[AI 초안 · ${resultModel}]\n${answer}`); event.target.disabled = true; status.textContent = 'Task 메모에 추가했습니다. 서버 저장 오류가 표시되면 다시 확인하세요.'; }
+      catch (error) { status.textContent = error.message; }
+    }
+  });
+  host.addEventListener('input', event => {
+    if (!event.target.closest('[data-ai-settings]')) return;
+    host.querySelector('[data-ai-connect]').disabled = true; host.querySelector('[data-ai-generate]').disabled = true;
+    host.querySelector('[data-ai-status]').textContent = '변경한 연결 설정을 먼저 저장하세요.';
+  });
+  host.addEventListener('change', async event => {
+    if (!event.target.matches('[data-ai-profiles]')) return;
+    deleteArmed = false; host.querySelector('[data-ai-delete]').textContent = '선택 프로필 삭제';
+    const id = event.target.value;
+    if (!id) { host.querySelector('[data-ai-new]').click(); return; }
+    try {
+      const data = await api('/api/ai/profiles', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({action:'select',id})});
+      showProfiles(data); host.querySelector('#ai-model-options').innerHTML = '';
+      host.querySelector('[data-ai-connect]').disabled = false; host.querySelector('[data-ai-generate]').disabled = false;
+      host.querySelector('[data-ai-status]').textContent = '프로필 적용 완료 · ' + (profiles.find(p=>p.id===id)?.hasKey ? '키 등록됨' : '키 미설정');
+    } catch(error) { host.querySelector('[data-ai-status]').textContent = error.message; }
+  });
+  host.addEventListener('submit', async event => {
+    if (event.target.matches('[data-ai-settings]')) {
+      event.preventDefault();
+      const form = event.target, button = form.querySelector('button'), status = host.querySelector('[data-ai-status]');
+      button.disabled = true;
+      try {
+        const fields = new FormData(form);
+        const data = await api('/api/ai/profiles', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: host.querySelector('[data-ai-profiles]').value || undefined, name: fields.get('profileName'), url: fields.get('url'), key: fields.get('key'), clearKey: fields.has('clearKey'), model: host.querySelector('[name="model"]').value }) });
+        showProfiles(data);
+        host.querySelector('[data-ai-connect]').disabled = false; host.querySelector('[data-ai-generate]').disabled = false;
+        form.elements.key.value = '';
+        host.querySelector('#ai-model-options').innerHTML = '';
+        status.textContent = 'JSON 저장·적용 완료. 연결 테스트 또는 모델 ID를 입력해 생성하세요.';
+      } catch (error) { status.textContent = error.message; }
+      finally { button.disabled = false; }
+      return;
+    }
+    if (!event.target.matches('[data-ai-form]')) return;
+    event.preventDefault();
+    const form = event.target, data = new FormData(form), status = host.querySelector('[data-ai-status]');
+    const button = host.querySelector('[data-ai-generate]'), apply = host.querySelector('[data-ai-apply]');
+    const connect = host.querySelector('[data-ai-connect]');
+    button.disabled = true; connect.disabled = true; apply.disabled = true; answer = '';
+    host.querySelector('[data-ai-answer]').value = '';
+    status.textContent = '생성 중… 모델 로딩·CPU 추론은 시간이 걸릴 수 있습니다 (최대 약 120초).';
+    controller = new AbortController();
+    const activeController = controller;
+    const timeout = setTimeout(() => activeController.abort(), 130000);
+    try {
+      const result = await api('/api/ai/generate', { method: 'POST', signal: controller.signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model: data.get('model'), prompt: data.get('prompt'), context: data.has('include') ? target?.context || '' : '' }) });
+      if (!host.contains(form)) return;
+      answer = result.answer; resultModel = result.model;
+      host.querySelector('[data-ai-answer]').value = answer;
+      apply.disabled = !target; status.textContent = '초안 생성 완료. 검토 후 메모에 추가할 수 있습니다.';
+    } catch (error) { status.textContent = error.name === 'AbortError' ? '요청이 취소되었거나 대기 시간이 초과되었습니다.' : error.message; }
+    finally { clearTimeout(timeout); button.disabled = false; connect.disabled = false; }
+  });
+}
+
+__flowlineModules["components/localAi"] = { setupLocalAi };
+})();
+
 // app.js
 (function () {
 const { captureScroll,restoreScroll } = __flowlineModules["utils/scrollPosition"];
+const { setupLocalAi } = __flowlineModules["components/localAi"];
 const { escapeHtml } = __flowlineModules["utils/html"];
-const { seedState } = __flowlineModules["data/seed"];const { ApiRepository } = __flowlineModules["infrastructure/apiRepository"];const { createChecklistItem,createSubtask,createTask,createWorkflow,normalizeState,validateWorkflow } = __flowlineModules["domain/workflowModel"];const { completeTask,reconcileInstanceStructure,resetTask,startInstance,startTask,toggleChecklist,toggleSubtask } = __flowlineModules["domain/workflowEngine"];const { buildRunReport,cloneWorkflowAsTemplate,downloadText,parseWorkflow,safeFilename,serializeWorkflow } = __flowlineModules["services/workflowTransfer"];const { pathBetweenPoints,pathData,previewPath } = __flowlineModules["components/workflowMap"];const { renderLayout } = __flowlineModules["components/layout"];const { renderDashboard } = __flowlineModules["components/dashboard"];const { renderWorkflowEditor } = __flowlineModules["components/workflowEditor"];const { renderRuns } = __flowlineModules["components/runView"];
+const { seedState } = __flowlineModules["data/seed"];const { ApiRepository } = __flowlineModules["infrastructure/apiRepository"];const { createChecklistItem,createSubtask,createTask,createWorkflow,duplicateTask,normalizeState,validateWorkflow } = __flowlineModules["domain/workflowModel"];const { completeTask,reconcileInstanceStructure,resetTask,startInstance,startTask,toggleChecklist,toggleSubtask } = __flowlineModules["domain/workflowEngine"];const { buildRunReport,cloneWorkflowAsTemplate,downloadText,parseWorkflow,safeFilename,serializeWorkflow } = __flowlineModules["services/workflowTransfer"];const { connectionRoute } = __flowlineModules["components/workflowMap"];const { renderLayout } = __flowlineModules["components/layout"];const { renderDashboard } = __flowlineModules["components/dashboard"];const { renderWorkflowEditor } = __flowlineModules["components/workflowEditor"];const { renderRuns } = __flowlineModules["components/runView"];
 window.FlowlineCompatibility.markModuleLoaded();const repo=new ApiRepository(seedState);const root=document.querySelector("#app");window.FlowlineCompatibility.showStartupLoading();
 Promise.all([repo.load(),fetch("/api/auth").then(r=>r.ok?r.json():{configured:false,user:null}).catch(()=>({configured:false,user:null}))]).then(async ([loadedState,auth])=>{let state=normalizeState(loadedState),ui={selectedTaskId:null,selectedConnection:null,editingTaskId:null,resetTaskId:null,templateRunId:null,runEditMode:false,drag:null,expandedTaskIds:[],mapZoom:.85};repo.save(state);
 const NAME_KEY="flowline.displayName";
@@ -652,9 +878,37 @@ if(!auth.user||auth.user.provider==="local"){
  if(saved){try{await saveIdentity(saved);}catch{auth.user=null;}}
 }
 ui.nameDialog=!auth.user;
-function identityView(){
- const local=auth.user?.provider==="local";
- return '<div class="login-status">'+(auth.user?escapeHtml(auth.user.name)+(local?' <button type="button" data-action="change-name">이름 변경</button>':' (@'+escapeHtml(auth.user.username)+') <form method="post" action="/auth/logout"><button>로그아웃</button></form>'):'사용자 이름 입력 필요')+(auth.configured&&(!auth.user||local)?' <a href="/auth/gitlab">GitLab 로그인</a>':'')+'</div>'+(ui.nameDialog?'<div class="modal-backdrop identity-backdrop"><section class="task-modal identity-modal" role="dialog" aria-modal="true" aria-label="사용자 이름"><h2>사용자 이름</h2><p>체크리스트와 Subtask에 표시할 이름을 입력해 주세요.</p><form data-form="identity"><label>이름<input name="name" maxlength="80" required autocomplete="name" value="'+escapeHtml(auth.user?.name||'')+'"></label><small>이 브라우저에서 기억합니다. 공유 PC에서는 사용 전에 이름을 확인해 주세요.</small><p role="alert" class="identity-error"></p><button class="primary" type="submit">시작하기</button></form></section></div>':'');
+setupLocalAi(root,()=>{
+ const run=state.activeView==="runs"?selectedRun():null;
+ const workflow=run?run.definitionSnapshot:state.activeView==="workflows"?selectedWorkflow():null;
+ const task=workflow?.tasks.find(t=>t.id===ui.selectedTaskId)||(run?workflow.tasks.find(t=>run.tasks.some(r=>r.taskId===t.id&&["ready","in_progress"].includes(r.status))):null)||workflow?.tasks[0];
+ if(!task)return null;
+ return {runId:run?.id||null,workflowId:workflow.id,taskId:task.id,context:JSON.stringify({workflow:workflow.name,task:{title:task.title,entry:task.entry,instructions:task.instructions,exit:task.exit,subtasks:task.subtasks.map(t=>t.title),checklist:task.checklist.map(t=>t.text),memo:task.memo}},null,2)};
+},(target,text)=>{
+ const run=target.runId?state.instances.find(r=>r.id===target.runId):null;
+ if(target.runId&&selectedRun()?.id!==target.runId)throw Error("원래 선택한 실행 건으로 돌아온 뒤 반영하세요.");
+ const workflow=target.runId?run?.definitionSnapshot:state.workflows.find(w=>w.id===target.workflowId);
+ const task=workflow?.tasks.find(t=>t.id===target.taskId);
+ if(!task)throw Error("원래 Task가 삭제되어 반영할 수 없습니다.");
+ syncOpenTaskForm();task.memo=(task.memo?task.memo+"\n\n":"")+text;
+ workflow.updatedAt=new Date().toISOString();if(run)run.updatedAt=workflow.updatedAt;
+ commit();
+});
+function sidebarActions() {
+ const user = auth.user;
+ const local = user?.provider === "local";
+ const name = user ? user.name + (local ? "" : ` (@${user.username})`) : "사용자 이름 입력 필요";
+ return `<div class="sidebar-actions">
+  <button type="button" class="nav-item" data-action="open-local-ai">로컬 AI</button>
+  <div class="sidebar-user"><span>${escapeHtml(name)}</span>
+  ${local ? '<button type="button" data-action="change-name">이름 변경</button>' : user ? '<form method="post" action="/auth/logout"><button type="submit">로그아웃</button></form>' : ""}
+  </div>
+  ${auth.configured && (!user || local) ? '<a href="/auth/gitlab">GitLab 로그인</a>' : ""}
+ </div>`;
+}
+function identityDialog() {
+ if (!ui.nameDialog) return "";
+ return `<div class="modal-backdrop identity-backdrop"><section class="task-modal identity-modal" role="dialog" aria-modal="true" aria-label="사용자 이름"><h2>사용자 이름</h2><p>체크리스트와 Subtask에 표시할 이름을 입력해 주세요.</p><form data-form="identity"><label>이름<input name="name" maxlength="80" required autocomplete="name" value="${escapeHtml(auth.user?.name || "")}"></label><small>이 브라우저에서 기억합니다. 공유 PC에서는 사용 전에 이름을 확인해 주세요.</small><p role="alert" class="identity-error"></p><button class="primary" type="submit">시작하기</button></form></section></div>`;
 }
 root.addEventListener("submit",async e=>{
  if(e.target.dataset.form!=="identity")return;
@@ -663,12 +917,167 @@ root.addEventListener("submit",async e=>{
  catch(error){form.querySelector(".identity-error").textContent=error.message;button.disabled=false;}
 });
 
+const MAP_HEIGHT_KEY = "flowline.canvasHeight";
+try {
+ const savedHeight = Number(localStorage.getItem(MAP_HEIGHT_KEY));
+ if (savedHeight >= 420 && savedHeight <= 1500) ui.canvasHeight = savedHeight;
+} catch {}
+
+function saveCanvasHeight() {
+ try { localStorage.setItem(MAP_HEIGHT_KEY, String(ui.canvasHeight)); } catch {}
+}
+
+function resizeCanvas(handle, height) {
+ const min = Number(handle.getAttribute("aria-valuemin"));
+ const max = Number(handle.getAttribute("aria-valuemax"));
+ ui.canvasHeight = Math.min(max, Math.max(min, Math.round(height)));
+ handle.closest(".map-frame").style.setProperty("--canvas-height", `${ui.canvasHeight}px`);
+ handle.setAttribute("aria-valuenow", ui.canvasHeight);
+}
+
+let canvasResize;
+root.addEventListener("pointerdown", event => {
+ const handle = event.target.closest("[data-map-resize]");
+ if (!handle || event.button !== 0 || canvasResize) return;
+ event.preventDefault();
+ handle.focus({ preventScroll: true });
+ handle.setPointerCapture(event.pointerId);
+ canvasResize = { handle, pointerId: event.pointerId, startY: event.clientY,
+  height: Number(handle.getAttribute("aria-valuenow")) };
+});
+root.addEventListener("pointermove", event => {
+ if (canvasResize?.pointerId !== event.pointerId) return;
+ resizeCanvas(canvasResize.handle, canvasResize.height + event.clientY - canvasResize.startY);
+});
+root.addEventListener("lostpointercapture", event => {
+ if (canvasResize?.pointerId !== event.pointerId) return;
+ canvasResize = null;
+ if (ui.canvasHeight !== undefined) saveCanvasHeight();
+});
+root.addEventListener("keydown", event => {
+ const handle = event.target.closest("[data-map-resize]");
+ if (!handle || !["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
+ event.preventDefault();
+ const current = Number(handle.getAttribute("aria-valuenow"));
+ const height = event.key === "Home" ? Number(handle.getAttribute("aria-valuemin"))
+  : event.key === "End" ? Number(handle.getAttribute("aria-valuemax"))
+  : current + (event.key === "ArrowUp" ? -20 : 20);
+ resizeCanvas(handle, height);
+ saveCanvasHeight();
+});
+
+function addTask(position) {
+ if (!structureEditing()) return;
+ const workflow = selectedWorkflow();
+ const last = workflow.tasks.at(-1);
+ const task = createTask({
+  title: `Task ${workflow.tasks.length + 1}`,
+  dependencies: last ? [last.id] : [],
+  position: position || (last ? { x: last.position.x + 310, y: last.position.y } : { x: 80, y: 90 }),
+  checklist: [createChecklistItem("완료 기준을 확인했다")]
+ });
+ workflow.tasks.push(task);
+ workflow.updatedAt = new Date().toISOString();
+ ui.selectedTaskId = task.id;
+ ui.editingTaskId = task.id;
+ ui.selectedConnection = null;
+ if (state.activeView === "runs") reconcileSelectedRun(`실행 중 “${task.title}” Task를 추가했습니다.`);
+ commit();
+}
+
+function canvasPoint(event, canvas) {
+ const rect = canvas.getBoundingClientRect();
+ return { x: (event.clientX - rect.left) / ui.mapZoom, y: (event.clientY - rect.top) / ui.mapZoom };
+}
+
+function closeCanvasMenu() {
+ root.querySelector(".canvas-context-menu")?.remove();
+}
+
+function canvasBackground(target) {
+ const area = target.closest("[data-zoom-area]");
+ if (!area || target.closest("[data-task-card], [data-connection], [data-reconnect-end], .map-zoom-controls, .connection-inspector")) return null;
+ return area;
+}
+
+let canvasPan;
+let suppressPanClick = false;
+root.addEventListener("pointerdown", event => {
+ suppressPanClick = false;
+ if (event.pointerType !== "mouse" || event.button !== 0 || canvasPan) return;
+ const area = canvasBackground(event.target);
+ if (!area) return;
+ // A scrollbar or the canvas frame itself should retain its native behavior.
+ const bounds = area.getBoundingClientRect();
+ const x = event.clientX - bounds.left - area.clientLeft;
+ const y = event.clientY - bounds.top - area.clientTop;
+ if (x < 0 || y < 0 || x >= area.clientWidth || y >= area.clientHeight) return;
+ canvasPan = {
+  area, pointerId: event.pointerId, x: event.clientX, y: event.clientY,
+  left: area.scrollLeft, top: area.scrollTop, moved: false
+ };
+});
+document.addEventListener("pointermove", event => {
+ const pan = canvasPan;
+ if (!pan || pan.pointerId !== event.pointerId) return;
+ if (!pan.area.isConnected) { finishCanvasPan(event); return; }
+ const dx = event.clientX - pan.x, dy = event.clientY - pan.y;
+ if (!pan.moved) {
+  if (Math.hypot(dx, dy) < 4) return;
+  pan.moved = true;
+  pan.area.setPointerCapture(event.pointerId);
+  pan.area.classList.add("canvas-panning");
+ }
+ pan.area.scrollLeft = pan.left - dx;
+ pan.area.scrollTop = pan.top - dy;
+});
+function finishCanvasPan(event) {
+ if (canvasPan?.pointerId !== event.pointerId) return;
+ canvasPan.area.classList.remove("canvas-panning");
+ suppressPanClick = event.type === "pointerup" && canvasPan.moved;
+ canvasPan = null;
+}
+document.addEventListener("pointerup", finishCanvasPan);
+document.addEventListener("pointercancel", finishCanvasPan);
+root.addEventListener("lostpointercapture", finishCanvasPan);
+
+root.addEventListener("contextmenu", event => {
+ const area = canvasBackground(event.target);
+ const canvas = area?.querySelector("[data-workflow-canvas]");
+ if (!canvas || !structureEditing()) return;
+ event.preventDefault();
+ closeCanvasMenu();
+ const point = canvasPoint(event, canvas);
+ const menu = document.createElement("button");
+ menu.type = "button";
+ menu.className = "secondary canvas-context-menu";
+ menu.textContent = "＋ 이 위치에 Task 추가";
+ root.append(menu);
+ menu.style.left = `${Math.max(4, Math.min(event.clientX, window.innerWidth - menu.offsetWidth - 8))}px`;
+ menu.style.top = `${Math.max(4, Math.min(event.clientY, window.innerHeight - menu.offsetHeight - 8))}px`;
+ menu.focus({ preventScroll: true });
+ menu.addEventListener("click", () => addTask({
+  x: Math.max(16, Math.round(point.x)),
+  y: Math.max(16, Math.round(point.y))
+ }));
+});
+document.addEventListener("pointerdown", event => {
+ if (!event.target.closest(".canvas-context-menu")) closeCanvasMenu();
+});
+document.addEventListener("scroll", closeCanvasMenu, true);
+document.addEventListener("keydown", event => {
+ if (event.key !== "Escape") return;
+ closeCanvasMenu();
+ if (ui.deleteWorkflowId) { ui.deleteWorkflowId = null; render(); }
+});
+
 let renderedContext=null;
 function render(){
  const context=[state.activeView,state.selectedWorkflowId,state.selectedInstanceId].join("|");
  const scroll=renderedContext===context?captureScroll(root):null;
  const content=state.activeView==="dashboard"?renderDashboard(state):state.activeView==="workflows"?renderWorkflowEditor(state,ui):renderRuns(state,ui);
- root.innerHTML=renderLayout(state,content)+startRunDialog()+identityView();
+ root.innerHTML=renderLayout(state,content,sidebarActions())+startRunDialog()+deleteWorkflowDialog()+identityDialog();
+ updateConnectionPaths();
  if(scroll)restoreScroll(root,scroll);
  renderedContext=context;
 }
@@ -676,6 +1085,17 @@ function render(){
 function startRunDialog(){
  const workflow=state.workflows.find(w=>w.id===ui.startRunWorkflowId);if(!workflow)return "";
  return '<div class="modal-backdrop"><section class="task-modal identity-modal" role="dialog" aria-modal="true" aria-label="Workflow 실행 시작"><h2>Workflow 실행 시작</h2><form data-form="start-run"><label>실행 건 이름<input name="name" required maxlength="200" value="'+escapeHtml(workflow.name+' · '+new Date().toLocaleDateString("ko-KR"))+'"></label><div class="reset-actions"><button type="button" class="secondary" data-action="cancel-start-run">취소</button><button class="primary" type="submit">실행 시작</button></div></form></section></div>';
+}
+
+function deleteWorkflowDialog() {
+ const workflow = state.workflows.find(item => item.id === ui.deleteWorkflowId);
+ if (!workflow) return "";
+ return `<div class="modal-backdrop"><section class="reset-modal" role="dialog" aria-modal="true" aria-labelledby="delete-workflow-title">
+ <h2 id="delete-workflow-title">Delete Workflow</h2>
+ <p>“${escapeHtml(workflow.name)}” Workflow 정의를 삭제할까요?</p>
+ <p class="reset-warning">기존 실행 기록은 계속 볼 수 있습니다.</p>
+ <div class="reset-actions"><button type="button" class="secondary" data-action="cancel-delete-workflow">취소</button><button type="button" class="reset-confirm" data-action="confirm-delete-workflow">Delete Workflow</button></div>
+ </section></div>`;
 }
 root.addEventListener("submit",e=>{
  if(e.target.dataset.form!=="start-run")return;
@@ -716,10 +1136,25 @@ root.addEventListener("drop", e => {
 });
 root.addEventListener("dragend",()=>{itemDrag=null;root.querySelectorAll(".item-drop-target,.item-dragging").forEach(x=>x.classList.remove("item-drop-target","item-dragging"));});
 function commit(){repo.save(state);render()}function toast(msg,kind="info"){const e=document.querySelector("#toast");e.textContent=msg;e.className=`toast show ${kind}`;setTimeout(()=>e.className="toast",2500)}
-root.addEventListener("click",e=>{const t=e.target.closest("[data-action]");if(!t)return;const a=t.dataset.action;try{if(a==="change-name"){ui.nameDialog=true;render();return;}
+root.addEventListener("click",e=>{
+ if (suppressPanClick && e.detail > 0) {
+  suppressPanClick = false;
+  return;
+ }
+ const t=e.target.closest("[data-action]");
+ if (!t) {
+  if (ui.selectedConnection && canvasBackground(e.target)) {
+   ui.selectedConnection=null;
+   render();
+  }
+  return;
+ }
+ const a=t.dataset.action;try{if(a==="change-name"){ui.nameDialog=true;render();return;}
  if(a==="modal-panel")return
  if(a==="navigate"){state.activeView=t.dataset.view;ui.selectedTaskId=null;ui.selectedConnection=null;ui.editingTaskId=null;ui.runEditMode=false;commit()}
  if(a==="select-task"){clearTimeout(ui.clickTimer);ui.clickTimer=setTimeout(()=>{ui.selectedTaskId=t.dataset.taskId;ui.selectedConnection=null;render()},220);return}
+ if(a==="duplicate-task"){syncOpenTaskForm();const runScope=t.dataset.scope==="run",w=runScope?selectedRun().definitionSnapshot:selectedWorkflow(),source=w.tasks.find(x=>x.id===t.dataset.taskId);if(!source)throw Error("복사할 Task가 없습니다.");const copy=duplicateTask(source);w.tasks.push(copy);w.updatedAt=new Date().toISOString();if(runScope)reconcileSelectedRun("Task를 복사했습니다.");ui.selectedTaskId=copy.id;ui.editingTaskId=copy.id;ui.selectedConnection=null;commit();toast("Task를 복사했습니다. 완료 상태는 복사하지 않습니다.","success");return}
+ if(a==="toggle-connection-required"){if(!structureEditing())return;const task=selectedWorkflow().tasks.find(x=>x.id===t.dataset.to),from=t.dataset.from;if(!task?.dependencies.includes(from))return;const optional=task.optionalDependencies||[];task.optionalDependencies=optional.includes(from)?optional.filter(id=>id!==from):[...optional,from];selectedWorkflow().updatedAt=new Date().toISOString();if(state.activeView==="runs")reconcileSelectedRun("선행 완료 필수 여부를 변경했습니다.");commit();return}
  if(a==="select-connection"){ui.selectedConnection={from:t.dataset.from,to:t.dataset.to};render();return}
  if(a==="clear-connection-selection"){ui.selectedConnection=null;render();return}
  if(a==="delete-connection"){if(confirm("이 Task 연결을 삭제할까요?")){removeConnection(t.dataset.from,t.dataset.to);if(state.activeView==="runs")reconcileSelectedRun("실행 중 Task 연결을 삭제했습니다.");ui.selectedConnection=null;commit();toast("Task 연결을 삭제했습니다.","success")}return}
@@ -734,18 +1169,26 @@ root.addEventListener("click",e=>{const t=e.target.closest("[data-action]");if(!
  if(a==="map-zoom-in")setMapZoom(ui.mapZoom+.1)
  if(a==="map-zoom-out")setMapZoom(ui.mapZoom-.1)
  if(a==="map-zoom-reset")setMapZoom(1)
- if(a==="map-zoom-fit"){const wrap=t.closest("[data-zoom-area]"),canvas=wrap.querySelector("[data-workflow-canvas]");setMapZoom(Math.min((wrap.clientWidth-24)/canvas.offsetWidth,(Math.max(520,window.innerHeight-280))/canvas.offsetHeight))}
+ if(a==="map-zoom-fit"){const wrap=t.closest("[data-zoom-area]"),canvas=wrap.querySelector("[data-workflow-canvas]");setMapZoom(Math.min((wrap.clientWidth-24)/canvas.offsetWidth,(wrap.clientHeight-60)/canvas.offsetHeight))}
  if(a==="import-workflow"){root.querySelector("[data-workflow-import]")?.click();return}
  if(a==="export-workflow"){const workflow=state.workflows.find(item=>item.id===t.dataset.workflowId);downloadText(`${safeFilename(workflow.name)}.flowline.json`,serializeWorkflow(workflow));toast("Workflow JSON을 다운로드했습니다.","success");return}
  if(a==="download-run-report"){const run=selectedRun();downloadText(`${safeFilename(run.name)}_report.html`,buildRunReport(run),"text/html;charset=utf-8");toast("실행 현황 리포트를 다운로드했습니다.","success");return}
  if(a==="new-workflow"){const w=createWorkflow({name:`새 Workflow ${state.workflows.length+1}`});state.workflows.push(w);state.selectedWorkflowId=w.id;ui.selectedTaskId=null;commit()}
- if(a==="add-task"){const runScope=t.dataset.scope==="run",w=runScope?selectedRun().definitionSnapshot:state.workflows.find(w=>w.id===t.dataset.workflowId),last=w.tasks.at(-1),task=createTask({title:`Task ${w.tasks.length+1}`,dependencies:last?[last.id]:[],position:last?{x:last.position.x+310,y:last.position.y}:{x:80,y:90},checklist:[createChecklistItem("완료 기준을 확인했다")]});w.tasks.push(task);ui.selectedTaskId=task.id;ui.editingTaskId=task.id;if(runScope)reconcileSelectedRun(`실행 중 “${task.title}” Task를 추가했습니다.`);commit()}
+ if(a==="add-task"){addTask();return}
  if(a==="add-check"){syncOpenTaskForm();const task=taskForScope(t.dataset.scope,t.dataset.taskId);task.checklist.push(createChecklistItem("새 확인 항목"));if(t.dataset.scope==="run")reconcileSelectedRun(`“${task.title}”에 체크 항목을 추가했습니다.`);commit()}
  if(a==="delete-check"){syncOpenTaskForm();const task=taskForScope(t.dataset.scope,t.dataset.taskId);task.checklist=task.checklist.filter(i=>i.id!==t.dataset.itemId);if(t.dataset.scope==="run")reconcileSelectedRun(`“${task.title}”의 체크 항목을 삭제했습니다.`);commit()}
  if(a==="add-subtask"){syncOpenTaskForm();const task=taskForScope(t.dataset.scope,t.dataset.taskId);task.subtasks.push(createSubtask());if(t.dataset.scope==="run")reconcileSelectedRun(`“${task.title}”에 Subtask를 추가했습니다.`);commit()}
  if(a==="delete-subtask"){syncOpenTaskForm();const task=taskForScope(t.dataset.scope,t.dataset.taskId);task.subtasks=task.subtasks.filter(i=>i.id!==t.dataset.itemId);if(t.dataset.scope==="run")reconcileSelectedRun(`“${task.title}”의 Subtask를 삭제했습니다.`);commit()}
- if(a==="delete-task"){if(!confirm("이 Task를 삭제할까요?"))return;const runScope=t.dataset.scope==="run",w=runScope?selectedRun().definitionSnapshot:selectedWorkflow();if(w.tasks.length===1)throw Error("마지막 Task는 삭제할 수 없습니다.");const title=w.tasks.find(x=>x.id===t.dataset.taskId)?.title||"Task";w.tasks=w.tasks.filter(x=>x.id!==t.dataset.taskId);w.tasks.forEach(x=>x.dependencies=x.dependencies.filter(id=>id!==t.dataset.taskId));if(runScope)reconcileSelectedRun(`실행 중 “${title}” Task를 삭제했습니다.`);ui.selectedTaskId=null;ui.selectedConnection=null;ui.editingTaskId=null;commit()}
- if(a==="delete-workflow"){if(!confirm("Workflow 정의를 삭제할까요? 기존 실행 기록은 유지됩니다."))return;state.workflows=state.workflows.filter(w=>w.id!==t.dataset.workflowId);state.selectedWorkflowId=state.workflows[0]?.id||null;ui.selectedConnection=null;commit()}
+ if(a==="delete-task"){if(!confirm("이 Task를 삭제할까요?"))return;const runScope=t.dataset.scope==="run",w=runScope?selectedRun().definitionSnapshot:selectedWorkflow();if(w.tasks.length===1)throw Error("마지막 Task는 삭제할 수 없습니다.");const title=w.tasks.find(x=>x.id===t.dataset.taskId)?.title||"Task";w.tasks=w.tasks.filter(x=>x.id!==t.dataset.taskId);w.tasks.forEach(x=>{x.dependencies=x.dependencies.filter(id=>id!==t.dataset.taskId);x.optionalDependencies=(x.optionalDependencies||[]).filter(id=>id!==t.dataset.taskId)});if(runScope)reconcileSelectedRun(`실행 중 “${title}” Task를 삭제했습니다.`);ui.selectedTaskId=null;ui.selectedConnection=null;ui.editingTaskId=null;commit()}
+ if(a==="delete-workflow"){
+  ui.deleteWorkflowId=t.dataset.workflowId;render();root.querySelector('[data-action="cancel-delete-workflow"]')?.focus();return;
+ }
+ if(a==="cancel-delete-workflow"){ui.deleteWorkflowId=null;render();return}
+ if(a==="confirm-delete-workflow"){
+  state.workflows=state.workflows.filter(w=>w.id!==ui.deleteWorkflowId);
+  ui.deleteWorkflowId=null;state.selectedWorkflowId=state.workflows[0]?.id||null;
+  ui.selectedTaskId=null;ui.editingTaskId=null;ui.selectedConnection=null;commit();return;
+ }
  if(a==="start-run"){const w=state.workflows.find(w=>w.id===t.dataset.workflowId),errors=validateWorkflow(w);if(errors.length)throw Error(errors[0]);ui.startRunWorkflowId=w.id;render();root.querySelector("form[data-form=start-run] input")?.focus();return}
  if(a==="cancel-start-run"){ui.startRunWorkflowId=null;render();return}
  if(a==="open-run"){state.selectedInstanceId=t.dataset.runId;state.activeView="runs";ui.selectedTaskId=null;ui.runEditMode=false;commit()}
@@ -756,21 +1199,91 @@ root.addEventListener("change",e=>{const a=e.target.dataset.action;if(a==="selec
 root.addEventListener("change",async e=>{const input=e.target.closest("[data-workflow-import]");if(!input?.files?.[0])return;try{const workflow=parseWorkflow(await input.files[0].text()),errors=validateWorkflow(workflow);if(errors.length)throw Error(errors[0]);state.workflows.push(workflow);state.selectedWorkflowId=workflow.id;ui.selectedTaskId=workflow.tasks[0]?.id||null;ui.selectedConnection=null;commit();setTimeout(()=>toast("Workflow JSON을 가져왔습니다.","success"),0)}catch(error){toast(error.message,"error")}finally{input.value=""}});
 root.addEventListener("submit",e=>{if(e.target.getAttribute("action")==="/auth/logout")return;e.preventDefault();const f=e.target,d=new FormData(f);if(f.dataset.form==="task-memo"){const run=selectedRun(),task=run.definitionSnapshot.tasks.find(item=>item.id===f.dataset.taskId);task.memo=String(d.get("memo")||"").trim();run.updatedAt=new Date().toISOString();commit();setTimeout(()=>toast("메모를 저장했습니다.","success"),0);return}if(f.dataset.form==="save-run-template"){const run=state.instances.find(item=>item.id===ui.templateRunId)||selectedRun(),workflow=cloneWorkflowAsTemplate(run.definitionSnapshot,String(d.get("name")||""));workflow.description=String(d.get("description")||workflow.description).trim();state.workflows.push(workflow);state.selectedWorkflowId=workflow.id;state.activeView="workflows";ui.templateRunId=null;ui.runEditMode=false;ui.selectedTaskId=workflow.tasks[0]?.id||null;ui.selectedConnection=null;commit();setTimeout(()=>toast("현재 실행본을 Workflow 템플릿으로 저장했습니다.","success"),0);return}if(f.dataset.form==="reset-task"){const index=state.instances.findIndex(item=>item.id===state.selectedInstanceId);state.instances[index]=resetTask(state.instances[index],f.dataset.taskId,d.get("resetScope"));ui.resetTaskId=null;commit();setTimeout(()=>toast("선택한 범위의 Task를 Reset했습니다.","success"),0);return}if(f.dataset.form==="workflow"){const w=state.workflows.find(w=>w.id===f.dataset.workflowId);w.name=d.get("name").trim();w.description=d.get("description").trim();w.owner=d.get("owner").trim();w.updatedAt=new Date().toISOString()}if(f.dataset.form==="task"){const runScope=f.dataset.scope==="run",w=runScope?selectedRun().definitionSnapshot:selectedWorkflow(),t=w.tasks.find(t=>t.id===f.dataset.taskId),before=structuredClone(t);writeTaskFromForm(t,d);const errors=validateWorkflow(w).filter(message=>message.includes("순환")||message.includes("선행 Task 연결"));if(errors.length){Object.assign(t,before);throw Error(errors[0])}w.updatedAt=new Date().toISOString();if(runScope)reconcileSelectedRun(`실행 중 “${t.title}” Task 절차를 수정했습니다.`);ui.editingTaskId=null}commit();setTimeout(()=>toast("서버에 저장했습니다.","success"),0)});
 root.addEventListener("dblclick",e=>{const connection=e.target.closest("[data-connection]");if(connection&&structureEditing()){const from=connection.dataset.from,to=connection.dataset.to;if(confirm("이 Task 연결을 삭제할까요?")){removeConnection(from,to);if(state.activeView==="runs")reconcileSelectedRun("실행 중 Task 연결을 삭제했습니다.");ui.selectedConnection=null;commit();toast("Task 연결을 삭제했습니다.","success")}return}const card=e.target.closest("[data-task-card]");if(card&&structureEditing()&&!e.target.closest(".connection-handle")){clearTimeout(ui.clickTimer);ui.selectedTaskId=card.dataset.taskId;ui.editingTaskId=card.dataset.taskId;render()}});
-root.addEventListener("mousedown",e=>{const endpoint=e.target.closest("[data-reconnect-end]");if(!endpoint||!structureEditing())return;e.preventDefault();e.stopPropagation();const workflow=selectedWorkflow(),from=workflow.tasks.find(item=>item.id===endpoint.dataset.from),to=workflow.tasks.find(item=>item.id===endpoint.dataset.to),canvas=root.querySelector("[data-workflow-canvas]"),svg=canvas.querySelector(".connection-layer"),preview=document.createElementNS("http://www.w3.org/2000/svg","path");preview.setAttribute("class","preview-connection reconnect-preview");preview.setAttribute("marker-end","url(#arrow)");svg.append(preview);ui.reconnectDrag={end:endpoint.dataset.reconnectEnd,fromId:from.id,toId:to.id,from,to,canvas,preview,hover:null};document.body.classList.add("connecting","reconnecting")});
-root.addEventListener("mousedown",e=>{const handle=e.target.closest("[data-connect-output]");if(!handle||!structureEditing())return;e.preventDefault();e.stopPropagation();const workflow=selectedWorkflow(),from=workflow.tasks.find(item=>item.id===handle.dataset.taskId),canvas=root.querySelector("[data-workflow-canvas]"),svg=canvas.querySelector(".connection-layer"),preview=document.createElementNS("http://www.w3.org/2000/svg","path");preview.setAttribute("class","preview-connection");preview.setAttribute("marker-end","url(#arrow)");svg.append(preview);ui.connectionDrag={fromId:from.id,from,canvas,preview,hover:null};document.body.classList.add("connecting")});
-root.addEventListener("mousedown",e=>{const card=e.target.closest("[data-task-card]");if(!card||!structureEditing()||e.target.closest(".subtask-toggle,.connection-handle"))return;e.preventDefault();const task=selectedWorkflow().tasks.find(item=>item.id===card.dataset.taskId);ui.drag={id:task.id,startX:e.clientX,startY:e.clientY,origin:{...task.position},card,moved:false};card.classList.add("dragging")});
+root.addEventListener("mousedown",e=>{const endpoint=e.target.closest("[data-reconnect-end]");if(e.button!==0||!endpoint||!structureEditing())return;e.preventDefault();e.stopPropagation();const workflow=selectedWorkflow(),from=workflow.tasks.find(item=>item.id===endpoint.dataset.from),to=workflow.tasks.find(item=>item.id===endpoint.dataset.to),canvas=root.querySelector("[data-workflow-canvas]"),svg=canvas.querySelector(".connection-layer"),preview=document.createElementNS("http://www.w3.org/2000/svg","path");preview.setAttribute("class","preview-connection reconnect-preview");preview.setAttribute("marker-end","url(#arrow)");svg.append(preview);ui.reconnectDrag={end:endpoint.dataset.reconnectEnd,fromId:from.id,toId:to.id,from,to,canvas,preview,hover:null};document.body.classList.add("connecting","reconnecting")});
+root.addEventListener("mousedown",e=>{const handle=e.target.closest("[data-connect-output]");if(e.button!==0||!handle||!structureEditing())return;e.preventDefault();e.stopPropagation();const workflow=selectedWorkflow(),from=workflow.tasks.find(item=>item.id===handle.dataset.taskId),canvas=root.querySelector("[data-workflow-canvas]"),svg=canvas.querySelector(".connection-layer"),preview=document.createElementNS("http://www.w3.org/2000/svg","path");preview.setAttribute("class","preview-connection");preview.setAttribute("marker-end","url(#arrow)");svg.append(preview);ui.connectionDrag={fromId:from.id,from,canvas,preview,hover:null};document.body.classList.add("connecting")});
+root.addEventListener("mousedown",e=>{const card=e.target.closest("[data-task-card]");if(e.button!==0||!card||!structureEditing()||e.target.closest(".subtask-toggle,.connection-handle"))return;e.preventDefault();const task=selectedWorkflow().tasks.find(item=>item.id===card.dataset.taskId);ui.drag={id:task.id,startX:e.clientX,startY:e.clientY,origin:{...task.position},card,moved:false};card.classList.add("dragging")});
 document.addEventListener("mousemove",e=>{if(!ui.drag)return;const dx=(e.clientX-ui.drag.startX)/ui.mapZoom,dy=(e.clientY-ui.drag.startY)/ui.mapZoom;if(Math.abs(dx)+Math.abs(dy)>3)ui.drag.moved=true;const task=selectedWorkflow().tasks.find(item=>item.id===ui.drag.id);task.position={x:Math.max(16,Math.round((ui.drag.origin.x+dx)/16)*16),y:Math.max(16,Math.round((ui.drag.origin.y+dy)/16)*16)};ui.drag.card.style.left=`${task.position.x}px`;ui.drag.card.style.top=`${task.position.y}px`;updateConnectionPaths(task.id)});
-document.addEventListener("mousemove",e=>{if(!ui.reconnectDrag)return;const drag=ui.reconnectDrag,rect=drag.canvas.getBoundingClientRect(),cursor={x:(e.clientX-rect.left)/ui.mapZoom,y:(e.clientY-rect.top)/ui.mapZoom},source={x:drag.from.position.x+230,y:drag.from.position.y+71},destination={x:drag.to.position.x,y:drag.to.position.y+71};drag.preview.setAttribute("d",drag.end==="source"?pathBetweenPoints(cursor,destination):pathBetweenPoints(source,cursor));const target=reconnectDropTarget(e.clientX,e.clientY,drag.end);if(drag.hover&&drag.hover!==target)drag.hover.classList.remove("connection-hover");drag.hover=target||null;if(target)target.classList.add("connection-hover")});
-document.addEventListener("mousemove",e=>{if(!ui.connectionDrag)return;const {canvas,from,preview}=ui.connectionDrag,rect=canvas.getBoundingClientRect(),point={x:(e.clientX-rect.left)/ui.mapZoom,y:(e.clientY-rect.top)/ui.mapZoom};preview.setAttribute("d",previewPath(from.position,point));const target=document.elementFromPoint(e.clientX,e.clientY)?.closest?.("[data-connect-input]");if(ui.connectionDrag.hover&&ui.connectionDrag.hover!==target)ui.connectionDrag.hover.classList.remove("connection-hover");ui.connectionDrag.hover=target||null;if(target&&target.dataset.taskId!==from.id)target.classList.add("connection-hover")});
+document.addEventListener("mousemove", e => {
+ const drag = ui.reconnectDrag;
+ if (!drag) return;
+ const target = reconnectDropTarget(e.clientX, e.clientY, drag.end);
+ const boxes = canvasTaskBoxes(drag.canvas);
+ const cursor = { ...canvasPoint(e, drag.canvas), width: 0, height: 0 };
+ const moving = boxes.get(target?.dataset.taskId) || cursor;
+ const from = drag.end === "source" ? moving : boxes.get(drag.fromId);
+ const to = drag.end === "destination" ? moving : boxes.get(drag.toId);
+ if (from && to) drag.preview.setAttribute("d", connectionRoute(from, to).path);
+ if (drag.hover !== target) drag.hover?.classList.remove("connection-hover");
+ drag.hover = target;
+ target?.classList.add("connection-hover");
+});
+document.addEventListener("mousemove", e => {
+ const drag = ui.connectionDrag;
+ if (!drag) return;
+ const target = reconnectDropTarget(e.clientX, e.clientY, "destination");
+ const boxes = canvasTaskBoxes(drag.canvas);
+ const cursor = { ...canvasPoint(e, drag.canvas), width: 0, height: 0 };
+ const source = boxes.get(drag.fromId);
+ if (source) drag.preview.setAttribute("d", connectionRoute(source, boxes.get(target?.dataset.taskId) || cursor).path);
+ if (drag.hover !== target) drag.hover?.classList.remove("connection-hover");
+ drag.hover = target;
+ if (target?.dataset.taskId !== drag.fromId) target?.classList.add("connection-hover");
+});
 document.addEventListener("mouseup",()=>{if(!ui.drag)return;ui.drag.card.classList.remove("dragging");const moved=ui.drag.moved;ui.drag=null;if(moved){commit();setTimeout(()=>toast("Task 위치를 서버에 저장했습니다.","success"),0)}});
-document.addEventListener("mouseup",e=>{if(!ui.reconnectDrag)return;const drag=ui.reconnectDrag,target=reconnectDropTarget(e.clientX,e.clientY,drag.end);drag.hover?.classList.remove("connection-hover");drag.preview.remove();document.body.classList.remove("connecting","reconnecting");ui.reconnectDrag=null;if(!target)return;const targetId=target.dataset.taskId,newFrom=drag.end==="source"?targetId:drag.fromId,newTo=drag.end==="destination"?targetId:drag.toId;if(newFrom===drag.fromId&&newTo===drag.toId)return;if(newFrom===newTo){toast("Task를 자기 자신과 연결할 수 없습니다.","error");return}const workflow=selectedWorkflow(),snapshot=new Map(workflow.tasks.map(task=>[task.id,[...task.dependencies]])),oldTarget=workflow.tasks.find(task=>task.id===drag.toId),newTarget=workflow.tasks.find(task=>task.id===newTo);if(!oldTarget||!newTarget)return;oldTarget.dependencies=oldTarget.dependencies.filter(id=>id!==drag.fromId);const merged=newTarget.dependencies.includes(newFrom);if(!merged)newTarget.dependencies.push(newFrom);if(validateWorkflow(workflow).some(message=>message.includes("순환"))){restoreDependencies(workflow,snapshot);toast("순환 연결은 만들 수 없습니다.","error");return}if(state.activeView==="runs")reconcileSelectedRun("실행 중 Task 연결 관계를 변경했습니다.");ui.selectedConnection={from:newFrom,to:newTo};commit();toast(merged?"기존 연결과 병합하고 원래 화살표를 이동했습니다.":`${drag.end==="source"?"출발":"도착"} Task를 변경했습니다.`,"success")});
-document.addEventListener("mouseup",e=>{if(!ui.connectionDrag)return;const drag=ui.connectionDrag,target=document.elementFromPoint(e.clientX,e.clientY)?.closest?.("[data-connect-input]");drag.hover?.classList.remove("connection-hover");drag.preview.remove();document.body.classList.remove("connecting");ui.connectionDrag=null;if(!target||target.dataset.taskId===drag.fromId)return;const workflow=selectedWorkflow(),task=workflow.tasks.find(item=>item.id===target.dataset.taskId);if(task.dependencies.includes(drag.fromId)){toast("이미 연결된 Task입니다.","error");return}task.dependencies.push(drag.fromId);if(validateWorkflow(workflow).some(message=>message.includes("순환"))){task.dependencies=task.dependencies.filter(id=>id!==drag.fromId);toast("순환 연결은 만들 수 없습니다.","error");return}if(state.activeView==="runs")reconcileSelectedRun("실행 중 Task 연결을 추가했습니다.");ui.selectedConnection={from:drag.fromId,to:task.id};commit();toast("Task 연결을 저장했습니다.","success")});
-root.addEventListener("wheel",e=>{if(!e.ctrlKey||!e.target.closest("[data-zoom-area]"))return;e.preventDefault();setMapZoom(ui.mapZoom+(e.deltaY<0 ? .1 : -.1))},{passive:false});
-function updateConnectionPaths(taskId){const workflow=selectedWorkflow();document.querySelectorAll(`.task-connection[data-from="${taskId}"],.task-connection[data-to="${taskId}"],.connection-hitarea[data-from="${taskId}"],.connection-hitarea[data-to="${taskId}"]`).forEach(path=>{const from=workflow.tasks.find(task=>task.id===path.dataset.from),to=workflow.tasks.find(task=>task.id===path.dataset.to);if(from&&to)path.setAttribute("d",pathData(from.position,to.position))})}
-function reconnectDropTarget(x,y,end){const element=document.elementFromPoint(x,y),port=element?.closest?.(end==="source"?"[data-connect-output]":"[data-connect-input]");if(port)return port;const cards=[...document.querySelectorAll("[data-task-card]")];return cards.reverse().find(card=>{const rect=card.getBoundingClientRect();return x>=rect.left&&x<=rect.right&&y>=rect.top&&y<=rect.bottom})||null}
-function removeConnection(fromId,toId){const task=selectedWorkflow()?.tasks.find(item=>item.id===toId);if(task)task.dependencies=task.dependencies.filter(id=>id!==fromId)}
-function restoreDependencies(workflow,snapshot){workflow.tasks.forEach(task=>task.dependencies=[...(snapshot.get(task.id)||[])])}
-function writeTaskFromForm(task,data){const start=String(data.get("plannedStart")||""),end=String(data.get("plannedEnd")||"");if(start&&end&&start>end)throw Error("예정 종료일은 시작일 이후여야 합니다.");task.plannedStart=start;task.plannedEnd=end;task.memo=String(data.get("memo")||"").trim();task.title=String(data.get("title")||task.title).trim();task.assignee=String(data.get("assignee")||"").trim()||"미지정";task.priority=data.get("priority")||"medium";task.dependencies=data.getAll("dependencies").filter(id=>id!==task.id);task.entry=String(data.get("entry")||"").trim();task.instructions=String(data.get("instructions")||"").trim();task.exit=String(data.get("exit")||"").trim();task.subtasks.forEach(item=>{item.title=String(data.get(`subtask_text_${item.id}`)||item.title).trim();item.required=data.has(`subtask_required_${item.id}`)});task.checklist.forEach(item=>{item.text=String(data.get(`check_text_${item.id}`)||item.text).trim();item.required=data.has(`check_required_${item.id}`)})}
+document.addEventListener("mouseup",e=>{if(!ui.reconnectDrag)return;const drag=ui.reconnectDrag,target=reconnectDropTarget(e.clientX,e.clientY,drag.end);drag.hover?.classList.remove("connection-hover");drag.preview.remove();document.body.classList.remove("connecting","reconnecting");ui.reconnectDrag=null;if(!target)return;const targetId=target.dataset.taskId,newFrom=drag.end==="source"?targetId:drag.fromId,newTo=drag.end==="destination"?targetId:drag.toId;if(newFrom===drag.fromId&&newTo===drag.toId)return;if(newFrom===newTo){toast("Task를 자기 자신과 연결할 수 없습니다.","error");return}const workflow=selectedWorkflow(),snapshot=new Map(workflow.tasks.map(task=>[task.id,{dependencies:[...task.dependencies],optionalDependencies:[...(task.optionalDependencies||[])]}])),oldTarget=workflow.tasks.find(task=>task.id===drag.toId),newTarget=workflow.tasks.find(task=>task.id===newTo);if(!oldTarget||!newTarget)return;const wasOptional=(oldTarget.optionalDependencies||[]).includes(drag.fromId);oldTarget.dependencies=oldTarget.dependencies.filter(id=>id!==drag.fromId);oldTarget.optionalDependencies=(oldTarget.optionalDependencies||[]).filter(id=>id!==drag.fromId);const merged=newTarget.dependencies.includes(newFrom);if(!merged){newTarget.dependencies.push(newFrom);if(wasOptional)newTarget.optionalDependencies=[...(newTarget.optionalDependencies||[]),newFrom];}if(validateWorkflow(workflow).some(message=>message.includes("순환"))){restoreDependencies(workflow,snapshot);toast("순환 연결은 만들 수 없습니다.","error");return}if(state.activeView==="runs")reconcileSelectedRun("실행 중 Task 연결 관계를 변경했습니다.");ui.selectedConnection={from:newFrom,to:newTo};commit();toast(merged?"기존 연결과 병합하고 원래 화살표를 이동했습니다.":`${drag.end==="source"?"출발":"도착"} Task를 변경했습니다.`,"success")});
+document.addEventListener("mouseup",e=>{if(!ui.connectionDrag)return;const drag=ui.connectionDrag,target=reconnectDropTarget(e.clientX,e.clientY,"destination");drag.hover?.classList.remove("connection-hover");drag.preview.remove();document.body.classList.remove("connecting");ui.connectionDrag=null;if(!target||target.dataset.taskId===drag.fromId)return;const workflow=selectedWorkflow(),task=workflow.tasks.find(item=>item.id===target.dataset.taskId);if(task.dependencies.includes(drag.fromId)){toast("이미 연결된 Task입니다.","error");return}task.dependencies.push(drag.fromId);if(validateWorkflow(workflow).some(message=>message.includes("순환"))){task.dependencies=task.dependencies.filter(id=>id!==drag.fromId);toast("순환 연결은 만들 수 없습니다.","error");return}if(state.activeView==="runs")reconcileSelectedRun("실행 중 Task 연결을 추가했습니다.");ui.selectedConnection={from:drag.fromId,to:task.id};commit();toast("Task 연결을 저장했습니다.","success")});
+root.addEventListener("wheel", event => {
+ const overCanvas = event.target.closest("[data-zoom-area]");
+ if ((!overCanvas && !event.target.closest(".workflow-page .detail-panel")) || !event.deltaY || !event.cancelable) return;
+ if (event.ctrlKey && !overCanvas) return;
+ event.preventDefault();
+ if (event.ctrlKey) {
+  setMapZoom(ui.mapZoom + (event.deltaY < 0 ? .1 : -.1));
+  return;
+ }
+ const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? window.innerHeight : 1;
+ window.scrollBy({ top: event.deltaY * unit, behavior: "instant" });
+}, { passive: false });
+function canvasTaskBoxes(canvas) {
+ return new Map([...canvas.querySelectorAll("[data-task-card]")].map(card => {
+  const node = card.querySelector(".canvas-node");
+  const width = node.offsetWidth;
+  return [card.dataset.taskId, {
+   x: card.offsetLeft, y: card.offsetTop, width, height: node.offsetHeight,
+   bottomAnchor: card.querySelector(".subtask-toggle") ? width - 8 : width / 2
+  }];
+ }));
+}
+
+function updateConnectionPaths(taskId) {
+ const canvas = root.querySelector("[data-workflow-canvas]");
+ if (!canvas) return;
+ const boxes = canvasTaskBoxes(canvas);
+ const routes = new Map();
+ for (const element of canvas.querySelectorAll("[data-connection], [data-reconnect-end]")) {
+  const { from, to, reconnectEnd } = element.dataset;
+  if (taskId && from !== taskId && to !== taskId) continue;
+  if (!boxes.has(from) || !boxes.has(to)) continue;
+  const key = JSON.stringify([from, to]);
+  if (!routes.has(key)) routes.set(key, connectionRoute(boxes.get(from), boxes.get(to)));
+  const route = routes.get(key);
+  if (reconnectEnd) {
+   const handle = route[reconnectEnd];
+   element.setAttribute("cx", handle.x);
+   element.setAttribute("cy", handle.y);
+  } else {
+   element.setAttribute("d", route.path);
+  }
+ }
+}
+function reconnectDropTarget(x, y, end) {
+ const element = document.elementFromPoint(x, y);
+ const port = end === "source" ? "[data-connect-output]" : "[data-connect-input]";
+ return element?.closest(port) || element?.closest("[data-task-card]") || null;
+}
+function removeConnection(fromId,toId){const task=selectedWorkflow()?.tasks.find(item=>item.id===toId);if(task){task.dependencies=task.dependencies.filter(id=>id!==fromId);task.optionalDependencies=(task.optionalDependencies||[]).filter(id=>id!==fromId)}}
+function restoreDependencies(workflow,snapshot){workflow.tasks.forEach(task=>{const old=snapshot.get(task.id);task.dependencies=[...(old?.dependencies||[])];task.optionalDependencies=[...(old?.optionalDependencies||[])]})}
+function writeTaskFromForm(task,data){const start=String(data.get("plannedStart")||""),end=String(data.get("plannedEnd")||"");if(start&&end&&start>end)throw Error("예정 종료일은 시작일 이후여야 합니다.");task.plannedStart=start;task.plannedEnd=end;task.memo=String(data.get("memo")||"").trim();task.title=String(data.get("title")||task.title).trim();task.assignee=String(data.get("assignee")||"").trim()||"미지정";task.priority=data.get("priority")||"medium";task.dependencies=data.getAll("dependencies").filter(id=>id!==task.id);task.optionalDependencies=data.getAll("optionalDependencies").filter(id=>task.dependencies.includes(id));task.entry=String(data.get("entry")||"").trim();task.instructions=String(data.get("instructions")||"").trim();task.exit=String(data.get("exit")||"").trim();task.subtasks.forEach(item=>{item.title=String(data.get(`subtask_text_${item.id}`)||item.title).trim();item.required=data.has(`subtask_required_${item.id}`)});task.checklist.forEach(item=>{item.text=String(data.get(`check_text_${item.id}`)||item.text).trim();item.required=data.has(`check_required_${item.id}`)})}
 function syncOpenTaskForm(){const form=root.querySelector('form[data-form="task"]');if(!form)return;const task=taskForScope(form.dataset.scope,form.dataset.taskId);if(task)writeTaskFromForm(task,new FormData(form))}
 function taskForScope(scope,taskId){const workflow=scope==="run"?selectedRun()?.definitionSnapshot:selectedWorkflow();return workflow?.tasks.find(task=>task.id===taskId)}
 function selectedRun(){return state.instances.find(item=>item.id===state.selectedInstanceId)||state.instances[0]}

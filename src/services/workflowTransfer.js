@@ -20,6 +20,7 @@ export function cloneWorkflowAsTemplate(source, name = source.name) {
       ...structuredClone(task),
       id: taskIds.get(task.id),
       dependencies: (task.dependencies || []).map(id => taskIds.get(id)).filter(Boolean),
+      optionalDependencies: (task.optionalDependencies || []).filter(id => (task.dependencies || []).includes(id)).map(id => taskIds.get(id)).filter(Boolean),
       position: task.position ? { ...task.position } : null,
       subtasks: (task.subtasks || []).map(item => ({ ...structuredClone(item), id: createId("subtask") })),
       checklist: (task.checklist || []).map(item => ({ ...structuredClone(item), id: createId("check") }))

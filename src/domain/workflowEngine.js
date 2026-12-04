@@ -1,4 +1,5 @@
 import { createId } from "../utils/id.js";
+import { requiredDependencies } from "./workflowModel.js";
 const now = () => new Date().toISOString();
 const event = (type, message) => ({ id: createId("event"), at: now(), type, message });
 
@@ -8,7 +9,7 @@ export function startInstance(workflow, name) {
     id: createId("run"), workflowId: workflow.id, workflowVersion: workflow.version,
     name: name && name.trim() || `${workflow.name} 실행`, status: "active", createdAt,
     updatedAt: createdAt, completedAt: null, definitionSnapshot: structuredClone(workflow),
-    tasks: workflow.tasks.map(task => ({ taskId: task.id, status: task.dependencies.length ? "blocked" : "ready", startedAt: null, completedAt: null, subtasks: task.subtasks.map(item => ({ itemId: item.id, completed: false })), checklist: task.checklist.map(item => ({ itemId: item.id, checked: false })) })),
+    tasks: workflow.tasks.map(task => ({ taskId: task.id, status: requiredDependencies(task).length ? "blocked" : "ready", startedAt: null, completedAt: null, subtasks: task.subtasks.map(item => ({ itemId: item.id, completed: false })), checklist: task.checklist.map(item => ({ itemId: item.id, checked: false })) })),
     history: [event("instance_started", `“${workflow.name}” 실행을 시작했습니다.`)]
   };
 }
@@ -51,7 +52,7 @@ export function toggleSubtask(instance, taskId, itemId, actor) {
 function unlockEligibleTasks(instance) {
   instance.tasks.filter(task => task.status === "blocked").forEach(runTask => {
     const definition = getTaskDefinition(instance, runTask.taskId);
-    const ready = definition.dependencies.every(id => { const task = instance.tasks.find(item => item.taskId === id); return task && task.status === "completed"; });
+    const ready = requiredDependencies(definition).every(id => { const task = instance.tasks.find(item => item.taskId === id); return task && task.status === "completed"; });
     if (ready) runTask.status = "ready";
   });
 }
@@ -71,7 +72,7 @@ function connectedTaskIds(instance, taskId) {
   while (changed) {
     changed = false;
     instance.definitionSnapshot.tasks.forEach(definition => {
-      if (!result.has(definition.id) && definition.dependencies.some(id => result.has(id))) {
+      if (!result.has(definition.id) && requiredDependencies(definition).some(id => result.has(id))) {
         result.add(definition.id); changed = true;
       }
     });
@@ -93,7 +94,7 @@ export function resetTask(instance, taskId, scope = "task") {
   });
   next.tasks.filter(task => targetIds.has(task.taskId)).forEach(task => {
     const definition = getTaskDefinition(next, task.taskId);
-    task.status = definition.dependencies.every(id => { const parent = next.tasks.find(item => item.taskId === id); return parent && parent.status === "completed"; }) ? "ready" : "blocked";
+    task.status = requiredDependencies(definition).every(id => { const parent = next.tasks.find(item => item.taskId === id); return parent && parent.status === "completed"; }) ? "ready" : "blocked";
   });
   next.status = "active";
   next.completedAt = null;
@@ -119,7 +120,7 @@ export function reconcileInstanceStructure(instance, message = "실행 중 Workf
   next.tasks.forEach(task => {
     if (task.status === "completed") return;
     const definition = getTaskDefinition(next, task.taskId);
-    const eligible = definition.dependencies.every(id => { const parent = next.tasks.find(item => item.taskId === id); return parent && parent.status === "completed"; });
+    const eligible = requiredDependencies(definition).every(id => { const parent = next.tasks.find(item => item.taskId === id); return parent && parent.status === "completed"; });
     if (!eligible) task.status = "blocked";
     else if (task.status !== "in_progress") task.status = "ready";
   });

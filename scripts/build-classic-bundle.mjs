@@ -17,6 +17,7 @@ const modules = [
   "components/dashboard",
   "components/workflowEditor",
   "components/runView",
+  "components/localAi",
   "app",
 ];
 

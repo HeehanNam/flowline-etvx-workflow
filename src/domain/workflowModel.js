@@ -27,6 +27,7 @@ export function createTask(input = {}) {
     memo: input.memo || "",
     priority: input.priority || "medium",
     dependencies: input.dependencies || [],
+    optionalDependencies: input.optionalDependencies || [],
     position: input.position || null,
     subtasks: input.subtasks || [],
     checklist: input.checklist || []
@@ -41,6 +42,18 @@ export function createSubtask(title = "", required = true) {
   return { id: createId("subtask"), title: title.trim() || "새 Subtask", required };
 }
 
+export function requiredDependencies(task) {
+  return (task.dependencies || []).filter(id => !(task.optionalDependencies || []).includes(id));
+}
+
+export function duplicateTask(source) {
+  return { ...structuredClone(source), id: createId("task"), title: `${source.title} · 복사본`,
+    optionalDependencies: [...(source.optionalDependencies || [])],
+    position: { x: (source.position?.x || 80) + 50, y: (source.position?.y || 90) + 180 },
+    subtasks: (source.subtasks || []).map(item => createSubtask(item.title, item.required)),
+    checklist: (source.checklist || []).map(item => createChecklistItem(item.text, item.required)) };
+}
+
 export function normalizeState(state) {
   state.workflows.forEach(workflow => {
     const levels = new Map();
@@ -52,6 +65,7 @@ export function normalizeState(state) {
     };
     workflow.tasks.forEach(levelOf);
     workflow.tasks.forEach((task, index) => {
+    task.optionalDependencies = (task.optionalDependencies || []).filter(id => (task.dependencies || []).includes(id));
     task.plannedStart ||= ""; task.plannedEnd ||= ""; task.memo ||= "";
     if (!task.priority) task.priority = "medium";
     if (!task.subtasks) task.subtasks = [];
@@ -64,6 +78,7 @@ export function normalizeState(state) {
   });});
   state.instances.forEach(instance => {
     instance.definitionSnapshot.tasks.forEach((task, index) => {
+      task.optionalDependencies = (task.optionalDependencies || []).filter(id => (task.dependencies || []).includes(id));
       task.plannedStart ||= ""; task.plannedEnd ||= ""; task.memo ||= "";
     if (!task.priority) task.priority = "medium";
       if (!task.subtasks) task.subtasks = [];

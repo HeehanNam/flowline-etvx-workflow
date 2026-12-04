@@ -70,3 +70,30 @@
 .task-modal .check-editor>[data-sort-row]{grid-template-columns:20px minmax(0,1fr) 48px 28px}.item-drag-handle{cursor:grab;user-select:none;color:var(--muted);font-size:20px;text-align:center}.item-drag-handle:active{cursor:grabbing}.item-dragging{opacity:.5}.item-drop-target{outline:2px solid var(--green);border-radius:8px}
 .identity-backdrop{z-index:100}.identity-modal{width:min(440px,calc(100vw - 32px))}.identity-modal p,.identity-modal small{line-height:1.6}.identity-error{color:#b42318;margin:0}.identity-modal h2{margin-top:0}
 .workflow-page{max-width:none;width:100%;min-width:0}.workflow-page .canvas-panel,.workflow-page .detail-panel{min-width:0}.workflow-page .toolbar{flex-wrap:wrap;gap:12px}.workflow-page .toolbar-actions{flex-wrap:wrap;min-width:0}.workflow-page .toolbar>label{max-width:100%}.workflow-page .toolbar select{max-width:100%;min-width:min(260px,100%)}
+.ai-backdrop{z-index:90}.ai-modal{width:min(760px,calc(100vw - 32px))}.ai-modal>p,.ai-modal small{font-size:12px;line-height:1.6}.ai-modal form>label,.ai-result{display:grid;gap:6px;font-size:12px}.ai-modal .ai-context{display:flex;align-items:center;gap:8px}.ai-context input{width:auto}.ai-modal pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;background:#f4f6f4;padding:10px;font-size:11px}.ai-result{margin:16px 0 8px}.ai-result textarea{min-height:230px}.ai-modal>button[data-ai-apply]{margin-top:12px}
+.task-connection.optional{stroke-dasharray:8 6}.connection-inspector{grid-template-columns:34px minmax(0,1fr) auto 32px 32px;width:min(650px,calc(100% - 24px))}.connection-inspector button.connection-type{width:auto;padding:0 8px;font-size:11px;white-space:nowrap}.dependency-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.task-modal .dependency-row>label{width:auto;flex:1;min-width:140px}.dependency-type{font-size:11px;color:var(--muted)}
+.map-frame .free-canvas-wrap{height:var(--canvas-height,760px);min-height:0}
+.map-frame{position:relative}
+.canvas-resize-handle{height:12px;cursor:ns-resize;touch-action:none;user-select:none;display:grid;place-items:center;background:#f3f7f4;border:1px solid var(--line);border-top:0;border-radius:0 0 12px 12px}
+.canvas-resize-handle::after{content:"";width:34px;height:3px;border-radius:3px;background:#9aaca3}
+.canvas-resize-handle:hover,.canvas-resize-handle:focus-visible{background:#e2ece6;outline:2px solid var(--green);outline-offset:-2px}
+.map-frame .free-canvas-wrap{margin-bottom:0;border-bottom-left-radius:0;border-bottom-right-radius:0}
+.map-frame .free-canvas-wrap{overscroll-behavior:auto;cursor:grab}
+.map-frame .canvas-panning,.map-frame .canvas-panning *{cursor:grabbing;user-select:none}
+.workflow-page .detail-panel{max-height:none}
+.sidebar-actions{display:grid;gap:8px;margin-top:14px;padding-top:10px;border-top:1px solid #33413c;font-size:12px}
+.sidebar-actions>a{color:#d8f2e4;padding:0 14px}
+.sidebar-user{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:0 14px;color:#d8e3de;overflow-wrap:anywhere}
+.sidebar-user button{font:inherit;border:1px solid #52635b;border-radius:6px;background:#293531;color:white;padding:4px 8px}
+.task-title-fields{grid-template-columns:minmax(0,1fr) minmax(90px,120px)}
+.task-schedule-fields{grid-template-columns:minmax(0,1fr) repeat(2,minmax(0,145px))}
+.task-title-fields>label,.task-schedule-fields>label,.task-schedule-fields input{min-width:0}
+.task-copy{font-size:11px;padding:6px 9px;align-self:center;white-space:nowrap}
+.task-footer-actions{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.task-footer-actions .danger{color:#a32828}
+@media(max-width:480px){.task-schedule-fields{grid-template-columns:repeat(2,minmax(0,1fr))}.task-assignee{grid-column:1/-1}}
+.canvas-add-task{margin-left:auto;white-space:nowrap}
+.canvas-head:has(>.canvas-add-task){flex-wrap:wrap;gap:8px}
+.canvas-context-menu{position:fixed;z-index:40;box-shadow:0 4px 14px rgba(23,32,29,.2);white-space:nowrap}
+.workflow-footer{display:flex;justify-content:flex-end;margin-top:16px}
+.workflow-footer .danger{color:#a32828}

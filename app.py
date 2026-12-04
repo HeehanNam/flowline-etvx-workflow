@@ -10,6 +10,7 @@ from urllib.error import URLError
 from pathlib import Path
 
 from flask import Flask, jsonify, request, send_from_directory, session, redirect
+from local_llm import register_local_llm
 
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "data"
@@ -18,6 +19,7 @@ DB_PATH = DATA_DIR / "flowline.db"
 app = Flask(__name__, static_folder=None)
 app.secret_key = os.environ.get("FLOWLINE_SECRET_KEY") or secrets.token_hex(32)
 app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax")
+register_local_llm(app)
 
 
 def gitlab_config():
